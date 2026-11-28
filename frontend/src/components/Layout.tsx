@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
  * @description Master application shell component providing header navigation, collapsible sidebar, and main view outlet.
  */
@@ -130,7 +130,7 @@ export default function Layout() {
           useAuthStore.getState().updateUser?.(res.data)
         }
       })
-      .catch(() => {})
+      .catch(() => { })
     return () => {
       active = false
     }
@@ -267,183 +267,182 @@ export default function Layout() {
       >
         {/* Top Header */}
         {!hideHeaderShell && (
-        <header className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200/80 dark:border-slate-800 px-3 sm:px-4 h-12 flex items-center justify-between gap-2 shrink-0 z-30 shadow-2xs print:hidden min-w-0 max-w-full">
-          {/* Mobile Navigation Drawer Toggle */}
-          <button
-            type="button"
-            onClick={toggleMobileOpen}
-            id="mobile-navigation-trigger"
-            aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            aria-expanded={mobileOpen}
-            aria-controls="app-sidebar"
-            className="h-8 w-8 flex items-center justify-center -ml-1 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-1.5 focus:ring-primary-500 md:hidden transition-colors shrink-0"
-          >
-            <Menu className="w-4 h-4" />
-          </button>
-
-          {/* Desktop Sidebar Toggle / Reopen Button */}
-          {desktopState === 'hidden' ? (
+          <header className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200/80 dark:border-slate-800 px-3 sm:px-4 h-12 flex items-center justify-between gap-2 shrink-0 z-30 shadow-2xs print:hidden min-w-0 max-w-full">
+            {/* Mobile Navigation Drawer Toggle */}
             <button
               type="button"
-              onClick={expandSidebar}
-              aria-label="Show sidebar (Ctrl+B)"
-              title="Show sidebar (Ctrl+B)"
-              className="hidden md:flex items-center gap-1.5 px-2 py-1 -ml-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-1.5 focus:ring-primary-500 transition-all shadow-2xs"
+              onClick={toggleMobileOpen}
+              id="mobile-navigation-trigger"
+              aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileOpen}
+              aria-controls="app-sidebar"
+              className="h-8 w-8 flex items-center justify-center -ml-1 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-1.5 focus:ring-primary-500 md:hidden transition-colors shrink-0"
             >
-              <PanelLeftOpen className="w-3.5 h-3.5 text-primary-600" />
-              <span className="text-[11px] font-semibold pr-0.5">Show Sidebar</span>
+              <Menu className="w-4 h-4" />
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={toggleCollapse}
-              aria-label={desktopState === 'collapsed' ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
-              title={desktopState === 'collapsed' ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
-              className="hidden md:flex p-1.5 -ml-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-1.5 focus:ring-primary-500 transition-colors"
-            >
-              <PanelLeft className="w-4 h-4" />
-            </button>
-          )}
 
-          {/* Active Institution Badge with Logo & Selectors */}
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 sm:flex-initial">
-            <div className="brand-logo-plate w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-white border border-slate-200/90 p-0.5 flex items-center justify-center shrink-0 shadow-2xs overflow-hidden" title={currentInst?.name || branding.academyName}>
-              {effectiveHeaderLogo && !headerLogoFailed ? (
-                <img
-                  src={effectiveHeaderLogo}
-                  alt={currentInst?.name || branding.academyName}
-                  onError={() => setHeaderLogoFailed(true)}
-                  className="w-full h-full object-contain rounded-sm [filter:drop-shadow(0_1px_2px_rgba(0,0,0,0.12))]"
-                />
-              ) : (
-                <div className="w-full h-full bg-primary-600 rounded-sm flex items-center justify-center font-bold text-[10px] text-white">
-                  {currentInst?.short_name || branding.monogram}
-                </div>
-              )}
-            </div>
-
-            {/* Institution Selector */}
-            <div className="relative min-w-0 max-w-[130px] xs:max-w-[160px] sm:max-w-[210px] flex-1 sm:flex-initial">
-              <select
-                value={selectedInstitutionId ?? (institutions[0]?.id ?? '')}
-                onChange={(e) => setSelectedInstitution(Number(e.target.value))}
-                className="appearance-none text-xs font-semibold border border-slate-200 hover:border-slate-300 dark:border-slate-700 rounded-lg pl-2 sm:pl-2.5 pr-6 py-1 h-7.5 sm:h-8 focus:outline-none focus:ring-1.5 focus:ring-primary-500 bg-slate-50 hover:bg-slate-100/70 dark:bg-slate-800 text-slate-800 dark:text-slate-100 w-full truncate transition-colors cursor-pointer shadow-2xs"
-                title="Switch active institution"
+            {/* Desktop Sidebar Toggle / Reopen Button */}
+            {desktopState === 'hidden' ? (
+              <button
+                type="button"
+                onClick={expandSidebar}
+                aria-label="Show sidebar (Ctrl+B)"
+                title="Show sidebar (Ctrl+B)"
+                className="hidden md:flex items-center gap-1.5 px-2 py-1 -ml-1 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-1.5 focus:ring-primary-500 transition-all shadow-2xs"
               >
-                {institutions.length === 0 ? (
-                  <option value="">Loading...</option>
-                ) : (
-                  institutions.map((inst) => (
-                    <option key={inst.id} value={inst.id}>
-                      {inst.name}
-                    </option>
-                  ))
-                )}
-              </select>
-              <ChevronDown className="absolute right-1.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-            </div>
-
-            {/* Academic Year Selector */}
-            <div className="relative shrink-0 max-w-[105px] xs:max-w-[125px] sm:max-w-[170px]">
-              <select
-                value={effectiveYearId}
-                onChange={(e) => setSelectedAcademicYear(Number(e.target.value))}
-                className="appearance-none text-xs font-semibold border border-slate-200 hover:border-slate-300 dark:border-slate-700 rounded-lg pl-2 sm:pl-2.5 pr-6 py-1 h-7.5 sm:h-8 focus:outline-none focus:ring-1.5 focus:ring-primary-500 bg-slate-50 hover:bg-slate-100/70 dark:bg-slate-800 text-slate-800 dark:text-slate-100 w-full truncate transition-colors cursor-pointer shadow-2xs"
-                title="Select academic session"
+                <PanelLeftOpen className="w-3.5 h-3.5 text-primary-600" />
+                <span className="text-[11px] font-semibold pr-0.5">Show Sidebar</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={toggleCollapse}
+                aria-label={desktopState === 'collapsed' ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
+                title={desktopState === 'collapsed' ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
+                className="hidden md:flex p-1.5 -ml-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-1.5 focus:ring-primary-500 transition-colors"
               >
-                {displayYears.map((year) => (
-                  <option key={year.id} value={year.id}>
-                    AY {year.name} {year.is_current ? '(Current)' : '(Historical)'}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="absolute right-1.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* Right Action Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Environment Switcher Pill */}
-            <button
-              type="button"
-              onClick={() => setSwitchTarget(isTrainingMode ? 'PRODUCTION' : 'TRAINING')}
-              title={
-                isTrainingMode
-                  ? 'Currently in Training Mode with sample data. Click to switch to Live Mode.'
-                  : 'Currently in Live Production Mode. Click to explore Training Mode.'
-              }
-              className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 h-7.5 sm:h-8 rounded-lg text-xs font-semibold transition-all border shadow-2xs ${
-                isTrainingMode
-                  ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 animate-pulse'
-                  : 'bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border-emerald-300/80'
-              }`}
-            >
-              {isTrainingMode ? (
-                <>
-                  <FlaskConical className="w-3.5 h-3.5 text-white shrink-0" />
-                  <span className="hidden xs:inline">TRAINING</span>
-                </>
-              ) : (
-                <>
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                  <span className="hidden xs:inline text-xs font-medium">Live</span>
-                </>
-              )}
-            </button>
-
-            {/* Contextual Help */}
-            <div className="hidden xs:block">
-              <ContextualHelpButton variant="pill" label="Help" />
-            </div>
-
-            {/* NEP 2020 Updates Pill Button */}
-            <button
-              type="button"
-              onClick={() => setShowNepModal(true)}
-              title="View NEP 2020 Platform Alignment & Rollout Roadmap"
-              className="hidden md:inline-flex items-center gap-1.5 px-2 sm:px-2.5 h-7.5 sm:h-8 rounded-lg text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100/90 border border-amber-300/80 shadow-2xs transition-all cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span className="hidden lg:inline">NEP 2020 Updates</span>
-              <span className="lg:hidden">NEP 2020</span>
-            </button>
-
-            {/* Global Search Command Button */}
-            <button
-              type="button"
-              onClick={() => useNavigationStore.getState().openSearch()}
-              title="Search modules, workspaces, reports (Ctrl+K)"
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7.5 sm:h-8 text-xs text-slate-500 hover:text-slate-900 bg-slate-100/80 hover:bg-slate-100 border border-slate-200/80 rounded-lg transition-colors shadow-2xs font-medium"
-            >
-              <Search className="w-3.5 h-3.5 text-slate-400" />
-              <span>Search</span>
-              <kbd className="hidden lg:inline-flex text-[10px] px-1 py-0.5 bg-white text-slate-500 border border-slate-200 rounded font-mono leading-none">
-                Ctrl+K
-              </kbd>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => useNavigationStore.getState().openSearch()}
-              aria-label="Search navigation"
-              title="Search modules, workspaces, reports"
-              className="inline-flex sm:hidden h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-1.5 focus:ring-primary-500"
-            >
-              <Search className="w-4 h-4" aria-hidden="true" />
-            </button>
-
-            {!isInstalled && (
-              <Link
-                to="/install"
-                title="Install PrathamOne EduOS Desktop & Mobile App"
-                className="hidden lg:inline-flex items-center gap-1.5 px-2.5 h-7.5 sm:h-8 text-xs font-semibold text-primary-700 bg-primary-50 hover:bg-primary-100 border border-primary-200/80 rounded-lg transition-colors shadow-2xs"
-              >
-                <Download className="w-3.5 h-3.5 text-primary-600" />
-                <span>Install</span>
-              </Link>
+                <PanelLeft className="w-4 h-4" />
+              </button>
             )}
-          </div>
-        </header>
+
+            {/* Active Institution Badge with Logo & Selectors */}
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 sm:flex-initial">
+              <div className="brand-logo-plate w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-white border border-slate-200/90 p-0.5 flex items-center justify-center shrink-0 shadow-2xs overflow-hidden" title={currentInst?.name || branding.academyName}>
+                {effectiveHeaderLogo && !headerLogoFailed ? (
+                  <img
+                    src={effectiveHeaderLogo}
+                    alt={currentInst?.name || branding.academyName}
+                    onError={() => setHeaderLogoFailed(true)}
+                    className="w-full h-full object-contain rounded-sm [filter:drop-shadow(0_1px_2px_rgba(0,0,0,0.12))]"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-primary-600 rounded-sm flex items-center justify-center font-bold text-[10px] text-white">
+                    {currentInst?.short_name || branding.monogram}
+                  </div>
+                )}
+              </div>
+
+              {/* Institution Selector */}
+              <div className="relative min-w-0 max-w-[130px] xs:max-w-[160px] sm:max-w-[210px] flex-1 sm:flex-initial">
+                <select
+                  value={selectedInstitutionId ?? (institutions[0]?.id ?? '')}
+                  onChange={(e) => setSelectedInstitution(Number(e.target.value))}
+                  className="appearance-none text-xs font-semibold border border-slate-200 hover:border-slate-300 dark:border-slate-700 rounded-lg pl-2 sm:pl-2.5 pr-6 py-1 h-7.5 sm:h-8 focus:outline-none focus:ring-1.5 focus:ring-primary-500 bg-slate-50 hover:bg-slate-100/70 dark:bg-slate-800 text-slate-800 dark:text-slate-100 w-full truncate transition-colors cursor-pointer shadow-2xs"
+                  title="Switch active institution"
+                >
+                  {institutions.length === 0 ? (
+                    <option value="">Loading...</option>
+                  ) : (
+                    institutions.map((inst) => (
+                      <option key={inst.id} value={inst.id}>
+                        {inst.name}
+                      </option>
+                    ))
+                  )}
+                </select>
+                <ChevronDown className="absolute right-1.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+              </div>
+
+              {/* Academic Year Selector */}
+              <div className="relative shrink-0 max-w-[105px] xs:max-w-[125px] sm:max-w-[170px]">
+                <select
+                  value={effectiveYearId}
+                  onChange={(e) => setSelectedAcademicYear(Number(e.target.value))}
+                  className="appearance-none text-xs font-semibold border border-slate-200 hover:border-slate-300 dark:border-slate-700 rounded-lg pl-2 sm:pl-2.5 pr-6 py-1 h-7.5 sm:h-8 focus:outline-none focus:ring-1.5 focus:ring-primary-500 bg-slate-50 hover:bg-slate-100/70 dark:bg-slate-800 text-slate-800 dark:text-slate-100 w-full truncate transition-colors cursor-pointer shadow-2xs"
+                  title="Select academic session"
+                >
+                  {displayYears.map((year) => (
+                    <option key={year.id} value={year.id}>
+                      AY {year.name} {year.is_current ? '(Current)' : '(Historical)'}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="absolute right-1.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Right Action Controls */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Environment Switcher Pill */}
+              <button
+                type="button"
+                onClick={() => setSwitchTarget(isTrainingMode ? 'PRODUCTION' : 'TRAINING')}
+                title={
+                  isTrainingMode
+                    ? 'Currently in Training Mode with sample data. Click to switch to Live Mode.'
+                    : 'Currently in Live Production Mode. Click to explore Training Mode.'
+                }
+                className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 h-7.5 sm:h-8 rounded-lg text-xs font-semibold transition-all border shadow-2xs ${isTrainingMode
+                    ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 animate-pulse'
+                    : 'bg-emerald-50 hover:bg-emerald-100/80 text-emerald-800 border-emerald-300/80'
+                  }`}
+              >
+                {isTrainingMode ? (
+                  <>
+                    <FlaskConical className="w-3.5 h-3.5 text-white shrink-0" />
+                    <span className="hidden xs:inline">TRAINING</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                    <span className="hidden xs:inline text-xs font-medium">Live</span>
+                  </>
+                )}
+              </button>
+
+              {/* Contextual Help */}
+              <div className="hidden xs:block">
+                <ContextualHelpButton variant="pill" label="Help" />
+              </div>
+
+              {/* NEP 2020 Updates Pill Button */}
+              <button
+                type="button"
+                onClick={() => setShowNepModal(true)}
+                title="View NEP 2020 Platform Alignment & Rollout Roadmap"
+                className="hidden md:inline-flex items-center gap-1.5 px-2 sm:px-2.5 h-7.5 sm:h-8 rounded-lg text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100/90 border border-amber-300/80 shadow-2xs transition-all cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span className="hidden lg:inline">NEP 2020 Updates</span>
+                <span className="lg:hidden">NEP 2020</span>
+              </button>
+
+              {/* Global Search Command Button */}
+              <button
+                type="button"
+                onClick={() => useNavigationStore.getState().openSearch()}
+                title="Search modules, workspaces, reports (Ctrl+K)"
+                className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-7.5 sm:h-8 text-xs text-slate-500 hover:text-slate-900 bg-slate-100/80 hover:bg-slate-100 border border-slate-200/80 rounded-lg transition-colors shadow-2xs font-medium"
+              >
+                <Search className="w-3.5 h-3.5 text-slate-400" />
+                <span>Search</span>
+                <kbd className="hidden lg:inline-flex text-[10px] px-1 py-0.5 bg-white text-slate-500 border border-slate-200 rounded font-mono leading-none">
+                  Ctrl+K
+                </kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => useNavigationStore.getState().openSearch()}
+                aria-label="Search navigation"
+                title="Search modules, workspaces, reports"
+                className="inline-flex sm:hidden h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 focus:outline-none focus:ring-1.5 focus:ring-primary-500"
+              >
+                <Search className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              {!isInstalled && (
+                <Link
+                  to="/install"
+                  title="Install PrathamOne EduOS Desktop & Mobile App"
+                  className="hidden lg:inline-flex items-center gap-1.5 px-2.5 h-7.5 sm:h-8 text-xs font-semibold text-primary-700 bg-primary-50 hover:bg-primary-100 border border-primary-200/80 rounded-lg transition-colors shadow-2xs"
+                >
+                  <Download className="w-3.5 h-3.5 text-primary-600" />
+                  <span>Install</span>
+                </Link>
+              )}
+            </div>
+          </header>
         )}
 
         {/* Global Persistent Training Mode Banner */}
@@ -452,11 +451,10 @@ export default function Layout() {
 
         {/* Page Content */}
         <main
-          className={`flex-1 overflow-y-auto overflow-x-hidden min-h-0 min-w-0 relative print:h-auto print:overflow-visible print:p-0 ${
-            isEduBoardRoute && ebWorkspaceMode !== 'standard'
+          className={`flex-1 overflow-y-auto overflow-x-hidden min-h-0 min-w-0 relative print:h-auto print:overflow-visible print:p-0 ${isEduBoardRoute && ebWorkspaceMode !== 'standard'
               ? 'p-2'
               : 'p-3 sm:p-4 md:p-6 pb-24 md:pb-8 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))]'
-          }`}
+            }`}
         >
           <RouteErrorBoundary>
             <Outlet />
@@ -500,7 +498,7 @@ export default function Layout() {
           isInstitutionAdmin &&
           Boolean(
             instituteProfile &&
-              (instituteProfile.onboarding_completed === false || instituteProfile.is_placeholder_profile)
+            (instituteProfile.onboarding_completed === false || instituteProfile.is_placeholder_profile)
           )
         }
         initialProfile={instituteProfile}

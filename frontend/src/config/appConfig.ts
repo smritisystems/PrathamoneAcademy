@@ -11,12 +11,12 @@
  *
  * @version     1.2.0
  * @created     2026-11-04
- * @updated     2026-11-16
+ * @updated     2026-11-29
  *
  * @description Centralized application metadata, edition branding, tenant defaults, and version configuration.
  */
 
-import { BRANDING_CONFIG } from './branding'
+import { BRANDING_CONFIG, useLiveVersionDisplay } from './branding'
 
 export const APP_CONFIG = {
   productName: BRANDING_CONFIG.productName,
@@ -34,4 +34,4 @@ export const APP_CONFIG = {
   salesSupport: BRANDING_CONFIG.salesSupport,
 } as const
 
-export { BRANDING_CONFIG }
+export { BRANDING_CONFIG, useLiveVersionDisplay }

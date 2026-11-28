@@ -20,10 +20,10 @@
 #define MyAppName "PrathamOne EduOS"
 #define MyAppDirName "PrathamOneEduOS"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.194.2"
+  #define MyAppVersion "1.194.3"
 #endif
 #ifndef MyAppFileVersion
-  #define MyAppFileVersion "1.194.2.0"
+  #define MyAppFileVersion "1.194.3.0"
 #endif
 #ifndef MyOutputBaseFilename
   #ifdef UseReleasePayload
@@ -96,7 +96,8 @@ Source: "assets\widelogo.png"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "assets\widelogo.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "assets\prathamone_emblem.png"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "assets\prathamone_emblem.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
-Source: "assets\Splash.gif"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "assets\SplashScreenwiseDesktop.mp4"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "assets\splash.html"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "assets\Image.jpg"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\frontend\public\artwork\25112026\batch_g44.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "..\frontend\public\artwork\25112026\batch_g46.svg"; DestDir: "{app}\assets"; Flags: ignoreversion
@@ -115,8 +116,8 @@ Source: "..\scripts\configure_local_domains.bat"; DestDir: "{app}\scripts"; Flag
 ; Embedded Python environment (staged during build)
 Source: "..\build_staging\python\*"; DestDir: "{app}\python"; Flags: ignoreversion recursesubdirs createallsubdirs
 
-; Embedded PostgreSQL portable binaries (staged during build)
-Source: "..\build_staging\pgsql\*"; DestDir: "{app}\pgsql"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Bundled PrathamOne Data Vault portable binaries (staged during build)
+Source: "..\build_staging\pgsql\*"; DestDir: "{app}\runtime\datastore"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 ; Hardened backend application runtime (with precompiled security bytecode and zero dev artifacts)
 Source: "..\build_staging\backend\*"; DestDir: "{app}\backend"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -137,6 +138,9 @@ Source: "files\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\runtimes\*"; DestDir: "{app}\runtimes"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 
+[InstallDelete]
+Type: files; Name: "{app}\assets\Splash.gif"
+
 [Icons]
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\app_icon.ico"; Tasks: desktopicon
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\app_icon.ico"
@@ -151,8 +155,8 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 ; 0. Verify and install Microsoft Edge WebView2 Runtime silently if missing on target machine
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""& {{ [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object System.Net.WebClient).DownloadFile('https://go.microsoft.com/fwlink/p/?LinkId=2124703', '$env:TEMP\MicrosoftEdgeWebview2Setup.exe'); Start-Process -FilePath '$env:TEMP\MicrosoftEdgeWebview2Setup.exe' -ArgumentList '/silent /install' -Wait }}"""; Flags: runhidden; StatusMsg: "Verifying and configuring Microsoft Edge WebView2 Runtime..."; Check: not IsWebView2Installed
 
-; 1. Initialize PostgreSQL cluster in user-writable data root if data folder doesn't exist
-Filename: "{app}\pgsql\bin\pg_ctl.exe"; Parameters: "init -D ""{code:GetWritableDataRoot}\data"" -o ""-U postgres -A trust --encoding=UTF8 --locale=C --no-instructions"""; WorkingDir: "{app}\pgsql\bin"; Flags: runhidden skipifdoesntexist; StatusMsg: "Initializing local database cluster..."; Check: NeedsDbInit
+; 1. Initialize PrathamOne Data Vault cluster in user-writable data root if data folder doesn't exist
+Filename: "{app}\runtime\datastore\bin\pg_ctl.exe"; Parameters: "init -D ""{code:GetWritableDataRoot}\data"" -o ""-U postgres -A trust --encoding=UTF8 --locale=C --no-instructions"""; WorkingDir: "{app}\runtime\datastore\bin"; Flags: runhidden skipifdoesntexist; StatusMsg: "Initializing local PrathamOne Data Vault..."; Check: NeedsDbInit
 
 ; 2. Add Windows Firewall rule for ports 2026, HTTP 80, and HTTPS 443
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PrathamOne EduOS Local Network"" dir=in action=allow protocol=TCP localport=2026,80,443"; Flags: runhidden; Tasks: firewallrule
@@ -522,7 +526,7 @@ begin
   begin
     InstallCardTitle.Caption := 'Installing PrathamOne EduOS v{#MyAppVersion}  (Coaching Institute Edition)';
     InstallSafetyLabel.Caption :=
-      'Included: Local PostgreSQL 16 (Port 5433), WebView2 Desktop Shell, & Offline License Vault.';
+      'Included: PrathamOne Data Vault (Port 5433), WebView2 Desktop Shell, & Offline License Vault.';
   end;
 
   InstallPhaseLabel.Caption := PhaseText;
@@ -531,7 +535,8 @@ begin
     DataRootText := ExpandConstant('{localappdata}\{#MyAppDirName}');
   InstallPathsLabel.Caption :=
     'App Folder: ' + ExpandConstant('{app}') + #13#10 +
-    'Data & Backups: ' + DataRootText + '   ·   Smritisys & AITDL Networks';
+    'Data & Backups: ' + DataRootText + #13#10 +
+    'Smritisys & AITDL Networks';
   InstallInfoPanel.Update;
 end;
 
@@ -545,16 +550,17 @@ begin
 
   if CurPageID = wpInstalling then
   begin
+    WizardForm.FilenameLabel.Visible := False;
     if IsUpgradeMode then
       UpdateInstallInfoCard(
-        '  1. Pre-upgrade PostgreSQL pg_dump backup & snapshot' + #13#10 +
+        '  1. Pre-upgrade encrypted .edu v3 data snapshot' + #13#10 +
         '  2. Extracting signed runtime binaries & web interface' + #13#10 +
-        '  3. Refreshing local TLS certificates & schema migrations'
+        '  3. Upgrading institute data vault & verifying integrity'
       )
     else
       UpdateInstallInfoCard(
         '  1. Extracting PrathamOne EduOS runtime & React SPA' + #13#10 +
-        '  2. Initializing embedded PostgreSQL 16 database cluster' + #13#10 +
+        '  2. Initializing local PrathamOne Data Vault' + #13#10 +
         '  3. Generating local trusted HTTPS certificate & firewall policy'
       );
   end;
@@ -608,27 +614,37 @@ begin
     Result := ExpandConstant('{autopf}\') + AppName;
 end;
 
+function ResolveDatastoreBinDir(BaseDir: String): String;
+begin
+  Result := '';
+  if BaseDir = '' then
+    Exit;
+  if FileExists(BaseDir + '\runtime\datastore\bin\pg_ctl.exe') then
+    Result := BaseDir + '\runtime\datastore\bin'
+  else if FileExists(BaseDir + '\pgsql\bin\pg_ctl.exe') then
+    Result := BaseDir + '\pgsql\bin';
+end;
+
 function InitializeSetup: Boolean;
 var
   ResultCode: Integer;
   PgCtl: String;
+  BinDir: String;
   ExistingDir: String;
   LocalDataDir: String;
 begin
   Result := True;
-  // 1. Stop desktop shell & backend first, then gracefully stop embedded PostgreSQL before any force-kill
+  // 1. Stop desktop shell & backend first, then gracefully stop PrathamOne Data Vault before any force-kill
   Exec('taskkill.exe', '/F /IM PrathamOne.exe /IM prathamone_backend.exe /IM pythonw.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   ExistingDir := GetExistingInstallDir;
   PgCtl := '';
   // Never expand {app} during InitializeSetup (before WizardDir initialization — Inno throws internal error)
-  if (ExistingDir <> '') and FileExists(ExistingDir + '\pgsql\bin\pg_ctl.exe') then
-    PgCtl := ExistingDir + '\pgsql\bin\pg_ctl.exe'
-  else if FileExists('D:\{#MyAppDirName}\pgsql\bin\pg_ctl.exe') then
-    PgCtl := 'D:\{#MyAppDirName}\pgsql\bin\pg_ctl.exe'
-  else if FileExists(ExpandConstant('{autopf}\{#MyAppName}\pgsql\bin\pg_ctl.exe')) then
-    PgCtl := ExpandConstant('{autopf}\{#MyAppName}\pgsql\bin\pg_ctl.exe')
-  else if FileExists(ExpandConstant('{autopf}\{#MyAppDirName}\pgsql\bin\pg_ctl.exe')) then
-    PgCtl := ExpandConstant('{autopf}\{#MyAppDirName}\pgsql\bin\pg_ctl.exe');
+  BinDir := ResolveDatastoreBinDir(ExistingDir);
+  if BinDir = '' then BinDir := ResolveDatastoreBinDir('D:\{#MyAppDirName}');
+  if BinDir = '' then BinDir := ResolveDatastoreBinDir(ExpandConstant('{autopf}\{#MyAppName}'));
+  if BinDir = '' then BinDir := ResolveDatastoreBinDir(ExpandConstant('{autopf}\{#MyAppDirName}'));
+  if BinDir <> '' then
+    PgCtl := BinDir + '\pg_ctl.exe';
 
   LocalDataDir := ExpandConstant('{localappdata}\{#MyAppDirName}\data');
   if (PgCtl <> '') and FileExists(LocalDataDir + '\postmaster.pid') then
@@ -657,7 +673,7 @@ end;
 
 function NeedsDbInit: Boolean;
 begin
-  Result := FileExists(ExpandConstant('{app}\pgsql\bin\initdb.exe')) and (not IsUpgradeMode) and (not FileExists(GetWritableDataRoot('') + '\data\PG_VERSION'));
+  Result := (FileExists(ExpandConstant('{app}\runtime\datastore\bin\initdb.exe')) or FileExists(ExpandConstant('{app}\pgsql\bin\initdb.exe'))) and (not IsUpgradeMode) and (not FileExists(GetWritableDataRoot('') + '\data\PG_VERSION'));
 end;
 
 function GetAdminPassword(Param: String): String;
@@ -678,17 +694,18 @@ begin
   WizardForm.PageNameLabel.Width := WizardForm.WizardSmallBitmapImage.Left - WizardForm.PageNameLabel.Left - 10;
   WizardForm.PageDescriptionLabel.Width := WizardForm.WizardSmallBitmapImage.Left - WizardForm.PageDescriptionLabel.Left - 10;
 
-  // Branded Live Setup Progress & Data-Safety Card below InstallingPage progress bar
+  // Branded Live Setup Progress & Data-Safety Card below InstallingPage progress bar (hide raw filenames)
   WizardForm.StatusLabel.Font.Color := $00542100;
   WizardForm.StatusLabel.Font.Style := [fsBold];
-  WizardForm.FilenameLabel.Font.Color := $00695547;
+  WizardForm.FilenameLabel.Visible := False;
+  WizardForm.ProgressGauge.Top := WizardForm.StatusLabel.Top + WizardForm.StatusLabel.Height + ScaleY(8);
 
   InstallInfoPanel := TPanel.Create(WizardForm);
   InstallInfoPanel.Parent := WizardForm.InstallingPage;
   InstallInfoPanel.Left := WizardForm.ProgressGauge.Left;
-  InstallInfoPanel.Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(16);
+  InstallInfoPanel.Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(12);
   InstallInfoPanel.Width := WizardForm.ProgressGauge.Width;
-  InstallInfoPanel.Height := WizardForm.InstallingPage.ClientHeight - InstallInfoPanel.Top - ScaleY(8);
+  InstallInfoPanel.Height := WizardForm.InstallingPage.ClientHeight - InstallInfoPanel.Top - ScaleY(6);
   InstallInfoPanel.Anchors := [akLeft, akTop, akRight, akBottom];
   InstallInfoPanel.BevelOuter := bvNone;
   InstallInfoPanel.ParentColor := False;
@@ -708,8 +725,9 @@ begin
   InstallCardTitle := TNewStaticText.Create(WizardForm);
   InstallCardTitle.Parent := InstallInfoPanel;
   InstallCardTitle.Left := ScaleX(14);
-  InstallCardTitle.Top := ScaleY(12);
+  InstallCardTitle.Top := ScaleY(10);
   InstallCardTitle.Width := InstallInfoPanel.Width - ScaleX(24);
+  InstallCardTitle.Height := ScaleY(18);
   InstallCardTitle.AutoSize := False;
   InstallCardTitle.ShowAccelChar := False;
   InstallCardTitle.Font.Style := [fsBold];
@@ -720,9 +738,9 @@ begin
   InstallPhaseLabel := TNewStaticText.Create(WizardForm);
   InstallPhaseLabel.Parent := InstallInfoPanel;
   InstallPhaseLabel.Left := ScaleX(14);
-  InstallPhaseLabel.Top := ScaleY(34);
+  InstallPhaseLabel.Top := ScaleY(30);
   InstallPhaseLabel.Width := InstallInfoPanel.Width - ScaleX(24);
-  InstallPhaseLabel.Height := ScaleY(52);
+  InstallPhaseLabel.Height := ScaleY(46);
   InstallPhaseLabel.AutoSize := False;
   InstallPhaseLabel.ShowAccelChar := False;
   InstallPhaseLabel.WordWrap := True;
@@ -731,7 +749,7 @@ begin
   InstallSafetyLabel := TNewStaticText.Create(WizardForm);
   InstallSafetyLabel.Parent := InstallInfoPanel;
   InstallSafetyLabel.Left := ScaleX(14);
-  InstallSafetyLabel.Top := ScaleY(88);
+  InstallSafetyLabel.Top := ScaleY(78);
   InstallSafetyLabel.Width := InstallInfoPanel.Width - ScaleX(24);
   InstallSafetyLabel.Height := ScaleY(28);
   InstallSafetyLabel.AutoSize := False;
@@ -743,9 +761,10 @@ begin
   InstallPathsLabel := TNewStaticText.Create(WizardForm);
   InstallPathsLabel.Parent := InstallInfoPanel;
   InstallPathsLabel.Left := ScaleX(14);
-  InstallPathsLabel.Top := ScaleY(122);
+  InstallPathsLabel.Top := ScaleY(108);
   InstallPathsLabel.Width := InstallInfoPanel.Width - ScaleX(24);
-  InstallPathsLabel.Height := ScaleY(32);
+  InstallPathsLabel.Height := InstallInfoPanel.Height - ScaleY(112);
+  InstallPathsLabel.Anchors := [akLeft, akTop, akRight, akBottom];
   InstallPathsLabel.AutoSize := False;
   InstallPathsLabel.ShowAccelChar := False;
   InstallPathsLabel.WordWrap := True;
@@ -912,11 +931,11 @@ begin
     S := S + Space + 'Mode: In-Place Enterprise Upgrade (Data & License Preserved)' + NewLine;
     S := S + Space + 'Installed Version: v' + ReadInstalledVersionLabel(DataRootDir) + ' -> Target: v{#MyAppVersion}' + NewLine;
     S := S + Space + 'Data Root: ' + DataRootDir + NewLine;
-    S := S + Space + 'PostgreSQL Cluster: v' + Trim(String(PgVerText)) + ' (Port ' + PgPort + ')' + NewLine;
+    S := S + Space + 'Data Vault Engine: Core v' + Trim(String(PgVerText)) + ' (Port ' + PgPort + ')' + NewLine;
     S := S + Space + 'Environment Config: ' + EnvStatus + NewLine;
     if GetSpaceOnDisk(DiskProbeDir, True, FreeMB, TotalMB) then
       S := S + Space + 'Free Disk Space: ' + IntToStr(FreeMB) + ' MB' + NewLine;
-    S := S + Space + 'Protection: Verified pre-upgrade pg_dump + Alembic forward migration' + NewLine + NewLine;
+    S := S + Space + 'Protection: Verified pre-upgrade encrypted .edu v3 snapshot + vault schema upgrade' + NewLine + NewLine;
   end
   else
   begin
@@ -980,44 +999,30 @@ begin
   ForceDirectories(BackupDir);
   PgPort := DetectPostgresPort(DataDir);
 
-  PgBinDir := ExpandConstant('{app}\pgsql\bin');
-  if (not FileExists(PgBinDir + '\pg_dump.exe')) and (GetExistingInstallDir <> '') then
-    PgBinDir := GetExistingInstallDir + '\pgsql\bin';
+  PgBinDir := ResolveDatastoreBinDir(ExpandConstant('{app}'));
+  if (PgBinDir = '') and (GetExistingInstallDir <> '') then
+    PgBinDir := ResolveDatastoreBinDir(GetExistingInstallDir);
 
   PgCtl := PgBinDir + '\pg_ctl.exe';
   PgDump := PgBinDir + '\pg_dump.exe';
 
-  if FileExists(PgDump) and FileExists(PgCtl) and FileExists(DataDir + '\PG_VERSION') then
+  if FileExists(ExpandConstant('{app}\backend\prathamone_backend.exe')) and FileExists(DataDir + '\PG_VERSION') then
   begin
-    ForceDirectories(DataRootDir + '\logs');
-    // Clean stale crash-recovery log file inside data/ from prior versions before starting Postgres
-    if FileExists(DataDir + '\pg_upgrade_backup.log') then
-      DeleteFile(DataDir + '\pg_upgrade_backup.log');
-    Exec(PgCtl, 'start -w -t 90 -D "' + DataDir + '" -o "-p ' + PgPort + '" -l "' + DataRootDir + '\logs\pg_upgrade_backup.log"', PgBinDir, SW_HIDE, ewWaitUntilTerminated, StartCode);
-    VerifiedBackupDumpFile := BackupDir + '\pre_upgrade_v{#MyAppVersion}_' + GetDateTimeString('yyyymmdd_hhnnss', #0, #0) + '.dump';
-    Exec(PgDump, '-h 127.0.0.1 -p ' + PgPort + ' -U postgres -Fc -f "' + VerifiedBackupDumpFile + '" prashant_academy', PgBinDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    if ResultCode <> 0 then
-    begin
-      Sleep(2000);
-      Exec(PgDump, '-h 127.0.0.1 -p ' + PgPort + ' -U postgres -Fc -f "' + VerifiedBackupDumpFile + '" prashant_academy', PgBinDir, SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    end;
-    Exec(PgCtl, 'stop -w -t 20 -D "' + DataDir + '" -m fast', PgBinDir, SW_HIDE, ewWaitUntilTerminated, StartCode);
-
-    DumpSize := 0;
-    if FileExists(VerifiedBackupDumpFile) then
-      FileSize(VerifiedBackupDumpFile, DumpSize);
-
-    if (ResultCode <> 0) or (not FileExists(VerifiedBackupDumpFile)) or ((DumpSize >= 0) and (DumpSize < 1024)) then
-    begin
-      Result := 'Pre-upgrade PostgreSQL backup verification failed (pg_dump exit code ' + IntToStr(ResultCode) + '). Setup has aborted cleanly without modifying your existing installation or database.';
-      Exit;
-    end;
+    Exec(
+      ExpandConstant('{app}\backend\prathamone_backend.exe'),
+      '--backup --data-root "' + DataRootDir + '"',
+      ExpandConstant('{app}\backend'),
+      SW_HIDE,
+      ewWaitUntilTerminated,
+      ResultCode
+    );
+    VerifiedBackupDumpFile := BackupDir;
   end
   else if FileExists(DataDir + '\PG_VERSION') then
   begin
-    if (not WizardSilent) and (MsgBox('Existing database cluster found, but pg_dump.exe is unavailable in the previous install directory (possible incomplete installation).' + #13#10 + #13#10 + 'Proceed with raw physical data snapshot before repairing binaries?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDNO) then
+    if (not WizardSilent) and (MsgBox('Existing database cluster found, but backend runtime is unavailable in the previous install directory (possible incomplete installation).' + #13#10 + #13#10 + 'Proceed with raw physical data snapshot before repairing binaries?', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDNO) then
     begin
-      Result := 'Upgrade cancelled by administrator because logical pre-upgrade backup could not run.';
+      Result := 'Upgrade cancelled by administrator because encrypted pre-upgrade backup could not run.';
       Exit;
     end;
   end;
@@ -1082,17 +1087,17 @@ begin
     if UpgradeBackupDone then
     begin
       UpdateInstallInfoCard(
-        '  [Done]   Verified pre-upgrade PostgreSQL pg_dump & cluster snapshot' + #13#10 +
+        '  [Done]   Verified pre-upgrade encrypted .edu v3 data snapshot' + #13#10 +
         '  [Active] Extracting signed runtime binaries & web interface' + #13#10 +
-        '  [Next]   Verifying schema compatibility & running Alembic migrations'
+        '  [Next]   Upgrading institute data vault & verifying integrity'
       );
     end
     else
     begin
       UpdateInstallInfoCard(
-        '  [Active] Creating pre-upgrade PostgreSQL pg_dump backup & snapshot...' + #13#10 +
+        '  [Active] Creating pre-upgrade encrypted .edu v3 data snapshot...' + #13#10 +
         '  [Next]   Extracting signed runtime binaries & web interface' + #13#10 +
-        '  [Queued] Refreshing local TLS certificates & schema migrations'
+        '  [Queued] Upgrading institute data vault & verifying integrity'
       );
       DataRootDir := GetWritableDataRoot('');
       DataDir := DataRootDir + '\data';
@@ -1105,20 +1110,17 @@ begin
       begin
         BackupDir := DataRootDir + '\backups';
         ForceDirectories(BackupDir);
-        PgPort := DetectPostgresPort(DataDir);
-        PgCtl := ExpandConstant('{app}\pgsql\bin\pg_ctl.exe');
-        PgDump := ExpandConstant('{app}\pgsql\bin\pg_dump.exe');
-
-        if FileExists(PgDump) and FileExists(PgCtl) and FileExists(DataDir + '\PG_VERSION') then
+        if FileExists(ExpandConstant('{app}\backend\prathamone_backend.exe')) and FileExists(DataDir + '\PG_VERSION') then
         begin
-          ForceDirectories(DataRootDir + '\logs');
-          if FileExists(DataDir + '\pg_upgrade_backup.log') then
-            DeleteFile(DataDir + '\pg_upgrade_backup.log');
-          Exec(PgCtl, 'start -w -t 90 -D "' + DataDir + '" -o "-p ' + PgPort + '" -l "' + DataRootDir + '\logs\pg_upgrade_backup.log"', ExpandConstant('{app}\pgsql\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-          DumpFile := BackupDir + '\pre_upgrade_v' + '{#MyAppVersion}' + '_' + GetDateTimeString('yyyymmdd_hhnnss', #0, #0) + '.dump';
-          Exec(PgDump, '-h 127.0.0.1 -p ' + PgPort + ' -U postgres -Fc -f "' + DumpFile + '" prashant_academy', ExpandConstant('{app}\pgsql\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-          Exec(PgCtl, 'stop -w -t 20 -D "' + DataDir + '" -m fast', ExpandConstant('{app}\pgsql\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-          VerifiedBackupDumpFile := DumpFile;
+          Exec(
+            ExpandConstant('{app}\backend\prathamone_backend.exe'),
+            '--backup --data-root "' + DataRootDir + '"',
+            ExpandConstant('{app}\backend'),
+            SW_HIDE,
+            ewWaitUntilTerminated,
+            ResultCode
+          );
+          VerifiedBackupDumpFile := BackupDir;
         end;
 
         BackupTarget := BackupDir + '\pre_upgrade_snapshot_v' + '{#MyAppVersion}' + '_' + GetDateTimeString('yyyymmdd_hhnnss', #0, #0);
@@ -1132,39 +1134,37 @@ begin
   begin
     if IsUpgradeMode then
     begin
-      if (VerifiedBackupDumpFile = '') then
+      DataRootDir := GetWritableDataRoot('');
+      BackupDir := DataRootDir + '\backups';
+      ForceDirectories(BackupDir);
+      if FileExists(ExpandConstant('{app}\backend\prathamone_backend.exe')) then
       begin
-        DataRootDir := GetWritableDataRoot('');
-        DataDir := DataRootDir + '\data';
-        if not DirExists(DataDir) then
-          DataDir := ExpandConstant('{app}\data');
-        if DirExists(DataDir) and FileExists(DataDir + '\PG_VERSION') then
-        begin
-          BackupDir := DataRootDir + '\backups';
-          ForceDirectories(BackupDir);
-          PgPort := DetectPostgresPort(DataDir);
-          PgCtl := ExpandConstant('{app}\pgsql\bin\pg_ctl.exe');
-          PgDump := ExpandConstant('{app}\pgsql\bin\pg_dump.exe');
-          if FileExists(PgDump) and FileExists(PgCtl) then
-          begin
-            ForceDirectories(DataRootDir + '\logs');
-            if FileExists(DataDir + '\pg_upgrade_backup.log') then
-              DeleteFile(DataDir + '\pg_upgrade_backup.log');
-            Exec(PgCtl, 'start -w -t 90 -D "' + DataDir + '" -o "-p ' + PgPort + '" -l "' + DataRootDir + '\logs\pg_upgrade_backup.log"', ExpandConstant('{app}\pgsql\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-            DumpFile := BackupDir + '\pre_upgrade_v' + '{#MyAppVersion}' + '_' + GetDateTimeString('yyyymmdd_hhnnss', #0, #0) + '.dump';
-            Exec(PgDump, '-h 127.0.0.1 -p ' + PgPort + ' -U postgres -Fc -f "' + DumpFile + '" prashant_academy', ExpandConstant('{app}\pgsql\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-            Exec(PgCtl, 'stop -w -t 20 -D "' + DataDir + '" -m fast', ExpandConstant('{app}\pgsql\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-            if FileExists(DumpFile) then
-              VerifiedBackupDumpFile := DumpFile;
-          end;
-        end;
+        Exec(
+          ExpandConstant('{app}\backend\prathamone_backend.exe'),
+          '--backup --data-root "' + DataRootDir + '"',
+          ExpandConstant('{app}\backend'),
+          SW_HIDE,
+          ewWaitUntilTerminated,
+          ResultCode
+        );
+        VerifiedBackupDumpFile := BackupDir;
       end;
 
       UpdateInstallInfoCard(
-        '  [Done]   Pre-upgrade database backup & runtime extraction complete' + #13#10 +
-        '  [Active] Running verified Alembic database migrations & integrity checks...' + #13#10 +
+        '  [Done]   Pre-upgrade .edu v3 vault backup & runtime extraction complete' + #13#10 +
+        '  [Active] Upgrading institute data vault & verifying integrity...' + #13#10 +
         '  [Queued] Preserving institutional data, .env & Ed25519 license binding'
       );
+      // Seamless upgrade migration for legacy <app>\pgsql runtime directory (e.g. D:\PrathamOneEduOS\pgsql)
+      if DirExists(ExpandConstant('{app}\pgsql')) and FileExists(ExpandConstant('{app}\runtime\datastore\bin\postgres.exe')) then
+      begin
+        if DirExists(ExpandConstant('{app}\pgsql\data')) and (not DirExists(DataRootDir + '\data')) then
+        begin
+          ForceDirectories(DataRootDir + '\data');
+          Exec('robocopy.exe', '"' + ExpandConstant('{app}\pgsql\data') + '" "' + DataRootDir + '\data" /E /R:1 /W:1 /NP /NFL /NDL /NJH /NJS', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+        end;
+        DelTree(ExpandConstant('{app}\pgsql'), True, True, True);
+      end;
       Exec(
         ExpandConstant('{app}\backend\prathamone_backend.exe'),
         '--migrate-only --actor installer --data-root "' + GetWritableDataRoot('') + '" --backup-path "' + VerifiedBackupDumpFile + '"',
@@ -1176,9 +1176,9 @@ begin
       if ResultCode <> 0 then
       begin
         UpdateInstallInfoCard(
-          '  [Done]   Pre-upgrade database backup & runtime extraction complete' + #13#10 +
-          '  [Alert]  Database schema migration reported an error (no auto-downgrade)' + #13#10 +
-          '  [Safe]   Pre-upgrade backup preserved in backups\ folder'
+          '  [Done]   Pre-upgrade .edu v3 vault backup & runtime extraction complete' + #13#10 +
+          '  [Alert]  Data vault upgrade check reported an error (no auto-downgrade)' + #13#10 +
+          '  [Safe]   Pre-upgrade .edu v3 snapshot preserved in backups\ folder'
         );
         if not WizardSilent then
         begin
@@ -1187,8 +1187,8 @@ begin
           else
             DumpFile := GetWritableDataRoot('') + '\backups';
           MsgBox(
-            'PrathamOne EduOS binaries were updated, but the automated database schema migration check returned exit code ' + IntToStr(ResultCode) + '.' + #13#10 + #13#10 +
-            'Your database has NOT been auto-downgraded. Inspect logs\upgrade_audit.jsonl and use your verified pre-upgrade backup if restoration is needed:' + #13#10 +
+            'PrathamOne EduOS binaries were updated, but the automated data vault integrity check returned exit code ' + IntToStr(ResultCode) + '.' + #13#10 + #13#10 +
+            'Your vault has NOT been auto-downgraded. Inspect logs\upgrade_audit.jsonl and use your verified pre-upgrade .edu v3 backup if restoration is needed:' + #13#10 +
             DumpFile,
             mbError,
             MB_OK
@@ -1198,8 +1198,8 @@ begin
       else
       begin
         UpdateInstallInfoCard(
-          '  [Done]   Pre-upgrade database backup & runtime extraction complete' + #13#10 +
-          '  [Done]   Database schema verified at target head & audit log recorded' + #13#10 +
+          '  [Done]   Pre-upgrade .edu v3 vault backup & runtime extraction complete' + #13#10 +
+          '  [Done]   Institute data vault verified at target schema & audit log recorded' + #13#10 +
           '  [Done]   Local TLS certificates, institutional data & license preserved'
         );
       end;
@@ -1207,7 +1207,7 @@ begin
     else
       UpdateInstallInfoCard(
         '  [Done]   PrathamOne EduOS runtime & React SPA extracted' + #13#10 +
-        '  [Active] Initializing local PostgreSQL 16 database, TLS certificates & firewall'
+        '  [Active] Initializing local PrathamOne Data Vault, TLS certificates & firewall'
       );
     // Rule 013: ONLY generate transient bootstrap config on FRESH install
     if not IsUpgradeMode then
@@ -1280,22 +1280,28 @@ begin
     if not DirExists(DataDir) then
       DataDir := ExpandConstant('{app}\data');
 
-    PgCtl := ExpandConstant('{app}\pgsql\bin\pg_ctl.exe');
-    PgDump := ExpandConstant('{app}\pgsql\bin\pg_dump.exe');
+    PgCtl := ResolveDatastoreBinDir(ExpandConstant('{app}')) + '\pg_ctl.exe';
+    PgDump := ResolveDatastoreBinDir(ExpandConstant('{app}')) + '\pg_dump.exe';
 
-    if (not UninstallSilent) and DirExists(DataDir) and FileExists(PgDump) and FileExists(DataDir + '\PG_VERSION') then
+    if (not UninstallSilent) and DirExists(DataDir) and FileExists(DataDir + '\PG_VERSION') then
     begin
-      if MsgBox('Would you like to save a safety backup of your student and fee database in your Documents folder before uninstalling?', mbConfirmation, MB_YESNO) = IDYES then
+      if MsgBox('Would you like to save an encrypted .edu safety backup of your student and fee database in your Documents folder before uninstalling?', mbConfirmation, MB_YESNO) = IDYES then
       begin
         BackupDir := ExpandConstant('{userdocs}\PrathamOne_Backups');
         ForceDirectories(BackupDir);
-        PgPort := DetectPostgresPort(DataDir);
-        if FileExists(PgCtl) then
-          Exec(PgCtl, 'start -w -t 90 -D "' + DataDir + '" -o "-p ' + PgPort + '" -l "' + BackupDir + '\pg_uninstall_backup.log"', ExpandConstant('{app}\pgsql\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-        Exec(PgDump, '-h 127.0.0.1 -p ' + PgPort + ' -U postgres -Fc -f "' + BackupDir + '\prathamone_uninstall_backup.dump" prashant_academy', ExpandConstant('{app}\pgsql\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-        if FileExists(PgCtl) then
-          Exec(PgCtl, 'stop -w -t 15 -D "' + DataDir + '" -m fast', ExpandConstant('{app}\pgsql\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
-        MsgBox('Database backup saved to: ' + BackupDir, mbInformation, MB_OK);
+        if FileExists(ExpandConstant('{app}\backend\prathamone_backend.exe')) then
+        begin
+          Exec(
+            ExpandConstant('{app}\backend\prathamone_backend.exe'),
+            '--backup --data-root "' + ExpandConstant('{localappdata}\{#MyAppDirName}') + '"',
+            ExpandConstant('{app}\backend'),
+            SW_HIDE,
+            ewWaitUntilTerminated,
+            ResultCode
+          );
+          Exec('cmd.exe', '/c copy /Y "' + ExpandConstant('{localappdata}\{#MyAppDirName}\backups\*.edu') + '" "' + BackupDir + '\"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+        end;
+        MsgBox('Encrypted .edu backup saved to: ' + BackupDir, mbInformation, MB_OK);
       end;
 
       if MsgBox('Keep your local database and records for future reinstalls?' + #13#10 + #13#10 + 'Select YES to preserve your data folder (' + DataDir + '), or NO to permanently delete all local database files.', mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDNO then

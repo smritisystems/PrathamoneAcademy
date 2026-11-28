@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
  * @description Collapsible multi-state sidebar navigation supporting expanded, icon-rail, and mobile drawer modes.
  */
@@ -29,7 +29,7 @@ import { useAuthStore, isUserSysAdmin, isUserAdmin, hasPermission } from '../sto
 import { useSidebarStore } from '../store/sidebarStore'
 import { useNavigationStore } from '../store/navigationStore'
 import { CANONICAL_MODULE_REGISTRY, getAuthorizedModules, getModuleById } from '../config/modules'
-import { useBranding } from '../config/branding'
+import { useBranding, useLiveVersionDisplay } from '../config/branding'
 import { authApi } from '../api/endpoints'
 import { isAppearancePreference, useAppearanceStore } from '../store/appearanceStore'
 import SoftwareBrandLogo from './common/SoftwareBrandLogo'
@@ -157,6 +157,7 @@ export default function Sidebar() {
 
   const navigate = useNavigate()
   const location = useLocation()
+  const liveVersionDisplay = useLiveVersionDisplay()
   const [isMobile, setIsMobile] = useState(false)
   const sidebarRef = useRef<HTMLElement>(null)
   const mobileCloseButtonRef = useRef<HTMLButtonElement>(null)
@@ -883,10 +884,10 @@ const isStaffActive = location.pathname.startsWith('/staff')
                   className="h-6 w-auto max-w-[170px] object-contain"
                 />
               </div>
-              <span className="font-mono text-slate-400 text-[9.5px] shrink-0">{branding.versionDisplay}</span>
+              <span className="font-mono text-slate-400 text-[9.5px] shrink-0">{liveVersionDisplay}</span>
             </div>
           ) : (
-            <div className="py-2.5 px-2 border-t border-slate-800/60 bg-slate-950/70 flex items-center justify-center" title={`${branding.suiteName} ${branding.versionDisplay}`}>
+            <div className="py-2.5 px-2 border-t border-slate-800/60 bg-slate-950/70 flex items-center justify-center" title={`${branding.suiteName} ${liveVersionDisplay}`}>
               <SoftwareBrandLogo
                 variant="icon"
                 alt="PrathamOne EduOS"
@@ -2865,10 +2866,10 @@ if (item.to === '/staff') {
                 className="h-6 w-auto max-w-[170px] object-contain"
               />
             </div>
-            <span className="font-mono text-slate-400 text-[9.5px] shrink-0">{branding.versionDisplay}</span>
+            <span className="font-mono text-slate-400 text-[9.5px] shrink-0">{liveVersionDisplay}</span>
           </div>
         ) : (
-          <div className="py-2.5 px-2 border-t border-slate-800/60 bg-slate-950/70 flex items-center justify-center" title={`${branding.suiteName} ${branding.versionDisplay}`}>
+          <div className="py-2.5 px-2 border-t border-slate-800/60 bg-slate-950/70 flex items-center justify-center" title={`${branding.suiteName} ${liveVersionDisplay}`}>
             <SoftwareBrandLogo
               variant="icon"
               alt="PrathamOne EduOS"

@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-10
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description Test suite for User-Defined Menu & Intelligent Adaptive Navigation Engine.
 #  */
@@ -144,3 +144,54 @@ class TestNavigationEngine:
         assert update_res.status_code == 200
         updated = update_res.json()["policy"]
         assert updated["default_navigation_mode"] == "hybrid"
+
+    @pytest.mark.asyncio
+    async def test_canonical_modules_parity_and_pinning_new_menus(
+        self, client, auth_headers, test_institution
+    ):
+        """Ensure all frontend CANONICAL_MODULE_REGISTRY IDs exist in backend SSOT and can be pinned."""
+        import re
+        from pathlib import Path
+        from app.services.navigation_service import CANONICAL_MODULES
+
+        backend_ids = set()
+        for mod in CANONICAL_MODULES:
+            backend_ids.add(mod["id"])
+            for sub in mod.get("sub_items", []):
+                backend_ids.add(sub["id"])
+
+        modules_ts = Path(__file__).resolve().parents[2] / "frontend" / "src" / "config" / "modules.ts"
+        if modules_ts.is_file():
+            ts_text = modules_ts.read_text(encoding="utf-8")
+            frontend_ids = set(re.findall(r"id:\s*'([^']+)'", ts_text))
+            missing = sorted(frontend_ids - backend_ids)
+            assert missing == [], f"Frontend module IDs missing from backend CANONICAL_MODULES: {missing}"
+
+        new_pins = [
+            "dashboard",
+            "expenses",
+            "expenses_register",
+            "catalogue",
+            "academic_catalogue",
+            "planning",
+            "eduboard",
+            "video_studio",
+            "fees_payments",
+            "install",
+            "housekeeping_edu_wizard",
+        ]
+        res = await client.put(
+            f"/api/v1/navigation/preferences?institution_id={test_institution.id}",
+            json={
+                "navigation_mode": "my_menu_only",
+                "pinned_items": new_pins,
+                "hidden_items": [],
+                "custom_groups": [],
+                "item_order": new_pins,
+            },
+            headers=auth_headers,
+        )
+        assert res.status_code == 200
+        saved_pins = res.json()["user_preferences"]["pinned_items"]
+        for expected_key in new_pins:
+            assert expected_key in saved_pins, f"Expected pinned key '{expected_key}' not persisted: {saved_pins}"

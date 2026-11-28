@@ -11,9 +11,9 @@
  *
  * @version     1.0.0
  * @created     2026-11-11
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
- * @description Housekeeping Workspace for automated & on-demand PostgreSQL database backup, SHA-256 verification, GFS pruning, sandbox restore drills, guarded production restoration, VACUUM maintenance, SSOT ledger parity, and scheduler policies.
+ * @description Housekeeping & Data Vault Workspace for automated & on-demand .edu v3 encrypted vault snapshots, SHA-256 verification, GFS pruning, sandbox restore drills, guarded production restoration, storage optimization, SSOT ledger parity, and scheduler policies.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -806,7 +806,7 @@ export default function Housekeeping() {
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl font-bold text-slate-900">Housekeeping & Database Governance</h1>
               <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                PostgreSQL 16
+                PrathamOne Data Vault
               </span>
               {overview && (
                 <span
@@ -839,8 +839,8 @@ export default function Housekeeping() {
               )}
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Manage compressed PostgreSQL backups, SHA-256 verification, GFS retention pruning, non-destructive sandbox
-              drills, guarded restoration, and ledger parity audits.
+              Manage encrypted .edu v3 vault snapshots, SHA-256 verification, GFS retention pruning, guarded restoration,
+              and ledger parity audits.
             </p>
           </div>
         </div>
@@ -849,7 +849,7 @@ export default function Housekeeping() {
           <ContextualHelpButton moduleKey="housekeeping" variant="pill" label="Housekeeping Help" />
           <ElementHelpTip
             title="Backup & Restore Governance"
-            description="Always enable Edit Mode to create compressed PostgreSQL snapshots, verify SHA-256 hashes, run sandbox drills, or execute retention pruning."
+            description="Always enable Edit Mode to create encrypted .edu v3 vault snapshots, verify cryptographic hashes, run sandbox drills, or execute retention pruning."
             moduleKey="housekeeping"
           />
           <button
@@ -896,7 +896,7 @@ export default function Housekeeping() {
 
       {loading && !overview ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center text-sm text-slate-500">
-          Loading PostgreSQL telemetry and backup catalog...
+          Loading Data Vault telemetry and encrypted backup catalog...
         </div>
       ) : null}
 
@@ -1113,8 +1113,8 @@ export default function Housekeeping() {
           {/* Top 15 Tables Telemetry */}
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">Top 15 Database Relations by Storage Footprint</h2>
-              <span className="text-[11px] text-slate-500">Live PostgreSQL pg_stat_user_tables</span>
+              <h2 className="text-sm font-bold text-slate-900">Top 15 Data Relations by Storage Footprint</h2>
+              <span className="text-[11px] text-slate-500">Live Data Vault Storage Telemetry</span>
             </div>
             <div className="overflow-x-auto border border-slate-200 rounded-xl">
               <table className="w-full text-left border-collapse text-xs">
@@ -1166,8 +1166,7 @@ export default function Housekeeping() {
                     <span>Create On-Demand Verified Backup</span>
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Runs PostgreSQL <code className="font-mono">pg_dump</code>, writes SHA-256 checksum & metadata, and
-                    verifies TOC integrity immediately.
+                    Creates an identity-bound AES-256-GCM encrypted .edu v3 snapshot and verifies cryptographic integrity immediately.
                   </p>
                 </div>
               </div>
@@ -1189,14 +1188,11 @@ export default function Housekeeping() {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Archive Format</label>
                   <select
                     value={backupFormat}
-                    onChange={(e) => setBackupFormat(e.target.value as 'edu' | 'edu_sql' | 'custom' | 'plain_sql')}
+                    onChange={(e) => setBackupFormat(e.target.value as 'edu')}
                     disabled={!isEditMode}
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-primary-500"
                   >
-                    <option value="edu">Auto-Zipped EduOS Package (POeduOS_Date_Time.edu · Recommended)</option>
-                    <option value="edu_sql">Auto-Zipped EduOS Plain SQL (POeduOS_Date_Time.edu · Max Zip Ratio)</option>
-                    <option value="custom">Raw PostgreSQL Custom Archive (.dump · -Fc -Z 6)</option>
-                    <option value="plain_sql">Raw Portable Plain SQL (.sql · -Fp)</option>
+                    <option value="edu">PrathamOne Encrypted Vault (.edu v3 · Identity-Bound)</option>
                   </select>
                 </div>
                 <div>
@@ -1228,8 +1224,7 @@ export default function Housekeeping() {
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <span className="text-[11px] text-slate-500">
-                  Saved to <code className="font-mono">backups/</code> alongside <code className="font-mono">.sha256</code>{' '}
-                  & <code className="font-mono">.meta.json</code>.
+                  Saved as self-contained encrypted .edu v3 package in <code className="font-mono">backups/</code>.
                 </span>
                 <LockedButton
                   isEditMode={isEditMode}
@@ -1254,15 +1249,15 @@ export default function Housekeeping() {
                   <span>Import & Retention Control</span>
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Upload an external <code className="font-mono">.edu</code>, <code className="font-mono">.dump</code>,
-                  or <code className="font-mono">.sql</code> archive (auto-verified before acceptance), or run GFS
-                  retention pruning.
+                  Supports <code className="font-mono">.edu</code> v3 identity-bound packages and Admin-only legacy{' '}
+                  <code className="font-mono">.edu</code> archives; raw <code className="font-mono">.dump</code> and{' '}
+                  <code className="font-mono">.sql</code> uploads are blocked.
                 </p>
 
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".edu,.dump,.sql"
+                  accept=".edu"
                   onChange={handleUploadFileChange}
                   className="hidden"
                 />
@@ -1276,8 +1271,15 @@ export default function Housekeeping() {
                   size="sm"
                   className="w-full justify-center"
                 >
-                  {uploading ? 'Validating Upload...' : 'Upload .edu / .dump / .sql Backup'}
+                  {uploading ? 'Validating Upload...' : 'Upload .edu Backup'}
                 </LockedButton>
+                <button
+                  type="button"
+                  onClick={() => navigate('/backup-restore')}
+                  className="w-full py-1.5 px-3 rounded-xl border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition-colors"
+                >
+                  Open .edu v3 Identity Restore Wizard →
+                </button>
               </div>
 
               <div className="pt-3 border-t border-slate-100 space-y-2">
@@ -1306,11 +1308,12 @@ export default function Housekeeping() {
 
           {lastCreatedBackup && (
             <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
-                  Created <strong className="font-mono">{lastCreatedBackup.filename}</strong> (
-                  {(lastCreatedBackup.size_bytes / 1024).toFixed(1)} KB, {lastCreatedBackup.toc_entries} TOC entries, SHA-256{' '}
+                  Created <strong className="font-mono">{lastCreatedBackup.filename}</strong> ·{' '}
+                  <span className="font-semibold">AES-256-GCM Encrypted · Identity-Bound</span> (
+                  {(lastCreatedBackup.size_bytes / 1024).toFixed(1)} KB, {lastCreatedBackup.toc_entries} objects verified, SHA-256{' '}
                   <code className="font-mono">{lastCreatedBackup.sha256.slice(0, 16)}...</code>)
                 </span>
               </div>
@@ -1696,11 +1699,9 @@ export default function Housekeeping() {
                               </span>
                             </div>
                             <div className="text-[11px] text-slate-500">
-                              {b.format === 'edu_zip'
-                                ? 'EduOS Auto-Zipped Package (.edu)'
-                                : b.format === 'custom_dump'
-                                ? 'PostgreSQL Custom (-Fc)'
-                                : 'Plain SQL (-Fp)'}
+                              {b.format === 'edu_v3'
+                                ? 'PrathamOne Encrypted Vault (.edu v3 · AES-256-GCM)'
+                                : 'Legacy Encrypted Vault (.edu)'}
                             </div>
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono text-slate-700">{b.size_human}</td>
@@ -1818,9 +1819,9 @@ export default function Housekeeping() {
                 </div>
                 <h2 className="text-base font-bold text-slate-900">1. Sandbox Restore Verification Drill</h2>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Restores the selected archive into a uniquely named temporary database that is removed after the
-                  drill, runs <code className="font-mono">alembic upgrade head</code>, verifies table & student counts,
-                  and runs the SSOT financial ledger reconciliation audit — without modifying production or pytest data.
+                  Restores the selected encrypted vault archive into a uniquely named temporary sandbox that is removed
+                  after the drill, upgrades schema integrity, verifies table &amp; student counts, and runs the SSOT
+                  financial ledger reconciliation audit — without modifying production data.
                 </p>
               </div>
 
@@ -1864,9 +1865,10 @@ export default function Housekeeping() {
                 </div>
                 <h2 className="text-base font-bold text-slate-900">2. Guarded Production Database Restore</h2>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Replaces the active live PostgreSQL database with the selected archive. Before restoring, PrathamOne{' '}
-                  <strong>automatically captures a compressed pre-restore safety snapshot</strong>, runs schema
-                  migrations (<code className="font-mono">alembic upgrade head</code>), logs a security{' '}
+                  Replaces the active live PrathamOne Data Vault with the selected encrypted snapshot. Before restoring,
+                  PrathamOne{' '}
+                  <strong>automatically captures an encrypted pre-restore .edu v3 safety snapshot</strong>, upgrades
+                  vault schema compatibility, logs a security{' '}
                   <code className="font-mono">AuditLog</code>, and runs financial reconciliation.
                 </p>
               </div>
@@ -1912,7 +1914,7 @@ export default function Housekeeping() {
               <div>
                 <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Wrench className="w-4 h-4 text-amber-600" />
-                  <span>PostgreSQL VACUUM (ANALYZE)</span>
+                  <span>Data Vault Optimization (VACUUM ANALYZE)</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
                   Reclaims dead tuple space and updates planner statistics cleanly without locking application reads.
@@ -2043,9 +2045,7 @@ export default function Housekeeping() {
                   <span>Storage Breakdown & Orphan File Cleanup</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
-                  Inspect backup volume capacity and safely remove orphaned <code className="font-mono">.sha256</code>,{' '}
-                  <code className="font-mono">.meta.json</code>, or leftover <code className="font-mono">.tmp</code>{' '}
-                  files with no matching archive.
+                  Inspect backup volume capacity and safely remove orphaned legacy metadata or leftover temporary files with no matching archive.
                 </p>
               </div>
 
@@ -2064,7 +2064,7 @@ export default function Housekeeping() {
                       {(storageTelemetry.breakdown.edu_bytes / 1024).toFixed(1)} KB)
                     </div>
                     <div>
-                      Raw (.dump/.sql): <strong>{storageTelemetry.breakdown.raw_dump_sql_count}</strong> (
+                      Legacy Unencrypted: <strong>{storageTelemetry.breakdown.raw_dump_sql_count}</strong> (
                       {(storageTelemetry.breakdown.raw_dump_sql_bytes / (1024 * 1024)).toFixed(2)} MB)
                     </div>
                     <div>
@@ -2337,10 +2337,7 @@ export default function Housekeeping() {
                   disabled={!isEditMode}
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white disabled:bg-slate-50"
                 >
-                  <option value="edu">Auto-Zipped EduOS Package (.edu)</option>
-                  <option value="edu_sql">Auto-Zipped EduOS Plain SQL (.edu)</option>
-                  <option value="custom">Raw Custom Compressed (.dump)</option>
-                  <option value="plain_sql">Raw Plain SQL (.sql)</option>
+                  <option value="edu">PrathamOne Encrypted Vault (.edu v3 · Identity-Bound)</option>
                 </select>
               </div>
               <div>
@@ -2529,7 +2526,7 @@ export default function Housekeeping() {
               </div>
               <p className="text-xs text-slate-300">
                 Both the UI and OS scheduler write to the exact same <code className="text-emerald-300">backups/</code>{' '}
-                catalog and <code className="text-emerald-300">.sha256</code> verification format.
+                vault catalog as self-contained <code className="text-emerald-300">.edu v3</code> encrypted packages.
               </p>
 
               <div className="space-y-3 text-xs">

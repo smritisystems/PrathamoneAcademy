@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-11
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
  * @description Vitest component & governance tests for the Housekeeping workspace, Rule 010 View-First enforcement, Guarded Restore phrase confirmation, and Sidebar navigation access.
  */
@@ -264,7 +264,7 @@ describe('Housekeeping Workspace & Module Governance', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Create On-Demand Verified Backup')).toBeDefined()
-      expect(screen.getByText('EduOS Auto-Zipped Package (.edu)')).toBeDefined()
+      expect(screen.getByText('PrathamOne Encrypted Vault (.edu v3 · Identity-Bound)')).toBeDefined()
     })
 
     // Switch to Edit Mode
@@ -280,6 +280,7 @@ describe('Housekeeping Workspace & Module Governance', () => {
           label: 'manual',
         })
       )
+      expect(screen.getByText(/AES-256-GCM Encrypted · Identity-Bound/i)).toBeDefined()
     })
   })
 
@@ -396,7 +397,7 @@ describe('Housekeeping Workspace & Module Governance', () => {
     fireEvent.click(screen.getByRole('button', { name: /Enable Edit Mode/i }))
 
     const createButton = screen.getByRole('button', { name: /Create Verified Backup/i }) as HTMLButtonElement
-    const uploadButton = screen.getByRole('button', { name: /Upload .edu \/ .dump \/ .sql Backup/i }) as HTMLButtonElement
+    const uploadButton = screen.getByRole('button', { name: /Upload \.edu Backup/i }) as HTMLButtonElement
     const pruneButton = screen.getByRole('button', { name: /Prune Expired Backups/i }) as HTMLButtonElement
     const verifyButton = screen.getByRole('button', { name: /Verify/i }) as HTMLButtonElement
     const downloadButton = screen.getByRole('button', { name: /Download/i }) as HTMLButtonElement

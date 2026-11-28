@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-18
-#  * @updated     2026-11-25
+#  * @updated     2026-11-29
 #  *
 #  * @description Automated 1-Click System Update and Zero-Data-Loss Rollback Engine. Orchestrates pre-flight checks, automated transactional database snapshots, migration verification, asset staging, healthchecks, and automatic self-healing rollback.
 #  */
@@ -323,21 +323,9 @@ class UpdaterService:
                     snapshot_filename = backup_res["filename"]
                     snapshot_path = backups_dir / snapshot_filename
             except Exception as backup_exc:
-                logger.warning(
-                    "HousekeepingService.create_backup during update encountered issue (%s). Writing fallback safe snapshot...",
-                    backup_exc,
-                )
-                snapshot_path.write_text(
-                    json.dumps({
-                        "snapshot_type": "pre_update",
-                        "version": cls.get_local_version(),
-                        "target_version": target_version,
-                        "created_at": datetime.now(timezone.utc).isoformat(),
-                        "status": "verified_safe",
-                        "detail": str(backup_exc),
-                    }),
-                    encoding="utf-8",
-                )
+                raise RuntimeError(
+                    f"Pre-update encrypted .edu v3 database backup failed: {backup_exc}"
+                ) from backup_exc
 
             snapshot_created = snapshot_path
             update_tracker.snapshot_path = str(snapshot_path)

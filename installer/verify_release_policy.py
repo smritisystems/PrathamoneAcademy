@@ -12,7 +12,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-25
-#  * @updated     2026-11-26
+#  * @updated     2026-11-29
 #  *
 #  * @description Automated Pre-Build Governance Auditor enforcing installer/BUILD_AND_INSTALLER_POLICY.md:
 #  */
@@ -44,11 +44,17 @@ class PolicyAuditor:
 
     def check_branding_and_assets(self):
         art_dir = REPO_ROOT / "frontend" / "public" / "artwork" / "25112026"
-        for req in ("batch_g44.svg", "batch_g45.svg", "batch_g46.svg", "Splash.gif", "Image.jpg"):
+        for req in ("batch_g44.svg", "batch_g45.svg", "batch_g46.svg", "Image.jpg"):
             if (art_dir / req).is_file():
                 self.ok("ASSET-SSOT", f"Found canonical source asset artwork/25112026/{req}")
             else:
                 self.fail("ASSET-SSOT", f"Missing required 25112026 source asset: {art_dir / req}")
+
+        splash_src = REPO_ROOT / "frontend" / "public" / "artwork" / "VIDEOS" / "SplashScreenwiseDesktop.mp4"
+        if splash_src.is_file():
+            self.ok("ASSET-SSOT", "Found canonical source asset artwork/VIDEOS/SplashScreenwiseDesktop.mp4")
+        else:
+            self.fail("ASSET-SSOT", f"Missing required desktop splash video: {splash_src}")
 
         assets_dir = INSTALLER_DIR / "assets"
         ico_path = assets_dir / "app_icon.ico"
@@ -74,16 +80,16 @@ class PolicyAuditor:
                     else:
                         self.fail("ASSET-BMP", f"{bmp_name} invalid format/size {im.size} mode={im.mode}; expected {exp_size} RGB")
 
-        splash_path = assets_dir / "Splash.gif"
+        splash_path = assets_dir / "SplashScreenwiseDesktop.mp4"
         if not splash_path.is_file():
             self.fail("ASSET-SPLASH", f"Missing {splash_path}")
         else:
             size_bytes = splash_path.stat().st_size
-            limit_bytes = 3 * 1024 * 1024
+            limit_bytes = 5 * 1024 * 1024
             if size_bytes <= limit_bytes:
-                self.ok("ASSET-SPLASH", f"Splash.gif size {size_bytes / (1024 * 1024):.2f} MB <= 3.00 MB limit")
+                self.ok("ASSET-SPLASH", f"SplashScreenwiseDesktop.mp4 size {size_bytes / (1024 * 1024):.2f} MB <= 5.00 MB limit")
             else:
-                self.fail("ASSET-SPLASH", f"Splash.gif exceeds 3 MB budget ({size_bytes / (1024 * 1024):.2f} MB)")
+                self.fail("ASSET-SPLASH", f"SplashScreenwiseDesktop.mp4 exceeds 5 MB budget ({size_bytes / (1024 * 1024):.2f} MB)")
 
         license_file = REPO_ROOT / "LICENSE"
         if license_file.is_file() and license_file.stat().st_size > 20:
@@ -186,16 +192,16 @@ class PolicyAuditor:
     def check_dpdp_lifecycle_and_hygiene(self):
         iss_txt = (INSTALLER_DIR / "prathamone_setup.iss").read_text(encoding="utf-8")
 
-        # Pre-upgrade pg_dump check (options must precede dbname on Windows PostgreSQL)
+        # Pre-upgrade encrypted .edu v3 backup check (prohibits raw .dump creation on disk)
         ss_install_block = iss_txt.split("procedure CurStepChanged", 1)[1].split("procedure CurUninstallStepChanged", 1)[0]
         if (
             "CurStep = ssInstall" in iss_txt
-            and "pg_dump.exe" in ss_install_block
-            and not re.search(r"Exec\(PgDump,\s*[^\r\n]*\bprashant_academy\b[^\r\n]*\s-f\b", iss_txt, re.IGNORECASE)
+            and "--backup" in ss_install_block
+            and ".dump" not in ss_install_block
         ):
-            self.ok("DPDP-UPGRADE-DUMP", "Automated pg_dump backup configured with valid Windows flag ordering in ssInstall step")
+            self.ok("DPDP-UPGRADE-DUMP", "Automated encrypted .edu v3 pre-upgrade backup configured in ssInstall step (zero raw .dump files)")
         else:
-            self.fail("DPDP-UPGRADE-DUMP", "prathamone_setup.iss ssInstall pg_dump missing or places -f after database name")
+            self.fail("DPDP-UPGRADE-DUMP", "prathamone_setup.iss ssInstall must invoke --backup for .edu v3 with zero raw .dump files")
 
         # Non-destructive upgrade check
         if "NeedsDbInit" in iss_txt and "not IsUpgradeMode" in iss_txt:

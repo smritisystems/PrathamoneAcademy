@@ -12,7 +12,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-25
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description Standalone Windows backend entrypoint compiled with Nuitka.
 #  */
@@ -128,7 +128,15 @@ os.environ.setdefault("PRATHAM_APP_ROOT", str(APP_ROOT))
 os.environ.setdefault("PRATHAM_DATA_ROOT", str(DATA_ROOT))
 os.environ.setdefault("HOUSEKEEPING_BACKUPS_DIR", str(DATA_ROOT / "backups"))
 os.environ.setdefault("HOUSEKEEPING_LEGACY_BACKUPS_DIR", str(DATA_ROOT / "data" / "backups"))
-_EMBEDDED_PG_BIN_DIR = APP_ROOT / "pgsql" / "bin"
+def _resolve_datastore_dir(root_dir: Path) -> Path:
+    """Resolve bundled data vault binaries preferring <app>/runtime/datastore with fallback to legacy <app>/pgsql."""
+    modern = root_dir / "runtime" / "datastore"
+    if (modern / "bin" / "postgres.exe").is_file() or (modern / "bin" / "pg_ctl.exe").is_file():
+        return modern
+    return root_dir / "pgsql"
+
+
+_EMBEDDED_PG_BIN_DIR = _resolve_datastore_dir(APP_ROOT) / "bin"
 if _EMBEDDED_PG_BIN_DIR.is_dir():
     os.environ.setdefault("HOUSEKEEPING_PG_BIN_DIR", str(_EMBEDDED_PG_BIN_DIR))
     _cur_path = os.environ.get("PATH", "")
@@ -818,9 +826,9 @@ def _start_embedded_postgres(
     data_root: Optional[Path] = None,
     run_bootstrap: bool = True,
 ) -> tuple[Optional[Any], int]:
-    """Start embedded PostgreSQL if present in app_root/pgsql, returning (proc_handle, pg_port)."""
+    """Start bundled PrathamOne Data Vault if present in runtime/datastore (or legacy pgsql), returning (proc_handle, pg_port)."""
     effective_root = data_root or root_dir
-    pgsql_dir = root_dir / "pgsql"
+    pgsql_dir = _resolve_datastore_dir(root_dir)
     data_dir = effective_root / "data"
     logs_dir = effective_root / "logs"
     pg_ctl = pgsql_dir / "bin" / "pg_ctl.exe"
@@ -939,7 +947,7 @@ def _start_embedded_postgres(
 
 def _stop_postgres_graceful(root_dir: Path, pg_proc: Optional[Any], data_root: Optional[Path] = None):
     effective_root = data_root or root_dir
-    pg_ctl = root_dir / "pgsql" / "bin" / "pg_ctl.exe"
+    pg_ctl = _resolve_datastore_dir(root_dir) / "bin" / "pg_ctl.exe"
     data_dir = effective_root / "data"
     flags = 0x08000000 if sys.platform == "win32" else 0
     if pg_proc and pg_proc.poll() is None and pg_ctl.exists() and data_dir.exists():
@@ -1652,10 +1660,10 @@ def run_migrate_only(
     pending_revs: list[str] = []
     try:
         db_url = (db_url_override or os.environ.get("DATABASE_URL") or env_vars.get("DATABASE_URL") or "").strip()
-        if start_pg and not db_url_override and (app_root / "pgsql" / "bin" / "postgres.exe").is_file():
+        if start_pg and not db_url_override and (_resolve_datastore_dir(app_root) / "bin" / "postgres.exe").is_file():
             if not (data_root / "data" / "PG_VERSION").is_file():
                 raise RuntimeError(
-                    f"Existing PostgreSQL cluster PG_VERSION not found at {data_root / 'data'}; aborting migration without initdb."
+                    f"Existing data vault cluster not found at {data_root / 'data'}; aborting upgrade without re-initialization."
                 )
             started_pg_proc, pg_port = _start_embedded_postgres(
                 app_root,
@@ -1773,7 +1781,7 @@ def run_cli_backup(
     started_pg_proc = None
     try:
         pg_port = int(env_vars.get("POSTGRES_PORT") or os.environ.get("POSTGRES_PORT") or "5432")
-        if (app_root / "pgsql" / "bin" / "postgres.exe").is_file():
+        if (_resolve_datastore_dir(app_root) / "bin" / "postgres.exe").is_file():
             own_pid = data_root / "data" / "postmaster.pid"
             already_up = False
             if own_pid.is_file():
@@ -1810,18 +1818,11 @@ def run_cli_backup(
                     ).scalar_one_or_none()
                     if actor_user is None:
                         raise RuntimeError("No active database user found for scheduled backup audit.")
-                    policy = await HousekeepingService.get_housekeeping_policy(
-                        db, actor_user.institution_id or 1
-                    )
-                    fmt = str(policy.get("backup_format") or "edu")
-                    if fmt not in ("edu", "edu_sql", "custom", "plain_sql"):
-                        fmt = "edu"
-                    mirror = (policy.get("offsite_mirror_path") or "").strip() or None
                     created = await HousekeepingService.create_backup(
                         db=db,
                         user=actor_user,
                         label="scheduled",
-                        backup_format=fmt,
+                        backup_format="edu",
                         notes="Automated OS scheduler backup",
                         mirror_dir=mirror,
                         institution_id=actor_user.institution_id or 1,
@@ -1983,7 +1984,7 @@ def main():
     if not data_env_path.exists():
         db_pw = os.environ.get("POSTGRES_PASSWORD") or "postgres"
         _ensure_env_file(APP_ROOT, pg_port, db_pw, data_root=DATA_ROOT)
-    elif not args.uvicorn_only and (APP_ROOT / "pgsql" / "bin" / "postgres.exe").exists():
+    elif not args.uvicorn_only and (_resolve_datastore_dir(APP_ROOT) / "bin" / "postgres.exe").exists():
         cur_env = _load_env_file(data_env_path)
         _ensure_env_file(APP_ROOT, pg_port, cur_env.get("POSTGRES_PASSWORD") or "postgres", data_root=DATA_ROOT)
 
@@ -1992,7 +1993,7 @@ def main():
     for k, v in env_vars.items():
         os.environ[k] = v
 
-    if not args.uvicorn_only and (APP_ROOT / "pgsql" / "bin" / "postgres.exe").exists():
+    if not args.uvicorn_only and (_resolve_datastore_dir(APP_ROOT) / "bin" / "postgres.exe").exists():
         db_pass = os.environ.get("POSTGRES_PASSWORD", "postgres")
         os.environ["POSTGRES_PORT"] = str(pg_port)
         os.environ["DATABASE_URL"] = f"postgresql+asyncpg://postgres:{db_pass}@127.0.0.1:{pg_port}/prashant_academy"

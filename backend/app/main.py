@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description FastAPI application entry point, CORS middleware, exception handlers, and v1 router mounting.
 #  */
@@ -281,13 +281,30 @@ def _resolve_alembic_head() -> str:
 _ALEMBIC_HEAD = _resolve_alembic_head()
 
 
+async def _get_live_alembic_version() -> str | None:
+    try:
+        from sqlalchemy import text
+        from app.core.database import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as session:
+            return (
+                await session.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))
+            ).scalar_one_or_none()
+    except Exception:
+        return None
+
+
 @app.get("/health")
 async def health():
+    db_alembic_version = await _get_live_alembic_version()
     return {
         "status": "healthy",
         "product": settings.PRODUCT_NAME,
         "version": settings.VERSION,
+        "build_number": settings.BUILD_NUMBER,
         "alembic_head": _ALEMBIC_HEAD,
+        "db_alembic_version": db_alembic_version,
+        "schema_aligned": (db_alembic_version == _ALEMBIC_HEAD) if db_alembic_version else None,
     }
 
 

@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-11
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description Domain service for database backup, SHA-256 verification, GFS retention pruning,
 #  */
@@ -28,7 +28,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -47,9 +46,23 @@ from app.models.navigation import UserNavigationActivity
 from app.models.settings import InstitutionSetting, SettingAuditLog
 from app.models.user import AuditLog, User
 from app.services.communication import ChannelAdapter
+from app.services.edu_backup_crypto import (
+    EduBackupError,
+    EduBackupIntegrityError,
+    EduBackupUnlockError,
+    EduBackupVersionConflictError,
+    decrypt_edu_v3,
+    derive_default_recovery_secret,
+    encrypt_edu_v3,
+    evaluate_version_compatibility,
+    inspect_edu_bytes,
+    is_edu_v3_bytes,
+    parse_edu_v3_envelope,
+    parse_legacy_edu_zip_in_memory,
+)
 from app.services.financial_governance_service import FinancialGovernanceService, FinancialFilter
 
-VALID_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.(edu|dump|sql)$")
+VALID_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.edu$")
 VALID_LOG_ARCHIVE_RE = re.compile(r"^[A-Za-z0-9._-]+\.jsonl\.gz$")
 VALID_PG_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 RESTORE_CONFIRMATION_PHRASE = "RESTORE PRASHANT_ACADEMY"
@@ -176,62 +189,89 @@ def compute_sha256(file_path: Path) -> str:
     return h.hexdigest()
 
 
-def _extract_edu_payload(edu_path: Path, dest_dir: Path) -> Tuple[Path, bool, Dict[str, Any]]:
+def _resolve_alembic_head_for_backup() -> str:
+    try:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        backend_root = Path(__file__).resolve().parents[2]
+        alembic_ini = backend_root / "alembic.ini"
+        if alembic_ini.is_file():
+            cfg = Config(str(alembic_ini))
+            cfg.set_main_option("script_location", str(backend_root / "alembic"))
+            heads = ScriptDirectory.from_config(cfg).get_heads()
+            if heads:
+                return heads[0]
+    except Exception:
+        pass
+    return "063_default_india_network"
+
+
+def _run_pg_popen_sync(
+    exec_cmd: List[str],
+    env: Dict[str, str],
+    stdin_bytes: Optional[bytes] = None,
+    timeout: int = 300,
+) -> Tuple[int, bytes, bytes]:
     """
-    Safely validate and extract a PrathamOne .edu auto-zipped backup package.
-    Protects against Zip-Slip traversal and Zip-Bombs, verifies embedded checksum.sha256
-    when present, and returns (extracted_payload_path, internal_sha_ok, manifest_dict).
+    Execute PostgreSQL CLI tool using subprocess.Popen strictly via RAM pipes (stdout=PIPE / stdin=PIPE).
+    Never passes -f file output or writes plaintext dumps to disk.
     """
-    if not zipfile.is_zipfile(edu_path):
-        raise ValueError(f"'{edu_path.name}' is not a valid compressed .edu backup package.")
+    popen_kwargs: Dict[str, Any] = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "stdin": subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
+        "env": env,
+    }
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
-    with zipfile.ZipFile(edu_path, "r") as zf:
-        infos = zf.infolist()
-        total_uncompressed = sum(max(0, info.file_size) for info in infos)
-        if total_uncompressed > MAX_EDU_UNCOMPRESSED_BYTES:
-            raise ValueError("Archive exceeds maximum safe uncompressed size limit.")
+    proc = subprocess.Popen(exec_cmd, **popen_kwargs)
+    try:
+        out_b, err_b = proc.communicate(input=stdin_bytes, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        proc.kill()
+        proc.communicate()
+        raise RuntimeError(f"Command '{exec_cmd[0]}' timed out after {timeout} seconds.") from exc
+    return proc.returncode or 0, out_b or b"", err_b or b""
 
-        safe_members: Dict[str, zipfile.ZipInfo] = {}
-        for info in infos:
-            if info.is_dir():
-                continue
-            member_name = info.filename.replace("\\", "/")
-            if member_name.startswith("/") or ".." in Path(member_name).parts:
-                raise ValueError(f"Unsafe path entry inside .edu archive rejected: {info.filename}")
-            base = Path(member_name).name
-            safe_members[base] = info
 
-        payload_info = safe_members.get("database.dump") or safe_members.get("database.sql")
-        if payload_info is None:
-            for base, info in safe_members.items():
-                if base.endswith(".dump") or base.endswith(".sql"):
-                    payload_info = info
-                    break
-        if payload_info is None:
-            raise ValueError("Invalid .edu package: missing database.dump or database.sql payload.")
+async def _run_pg_pipe(
+    cmd: List[str],
+    *,
+    stdin_bytes: Optional[bytes] = None,
+    env_extra: Optional[Dict[str, str]] = None,
+    timeout: int = 300,
+) -> Tuple[int, bytes, bytes]:
+    env = os.environ.copy()
+    if env_extra:
+        env.update(env_extra)
 
-        payload_name = Path(payload_info.filename.replace("\\", "/")).name
-        extracted_payload = (dest_dir / payload_name).resolve()
-        with zf.open(payload_info, "r") as src, extracted_payload.open("wb") as dst:
-            shutil.copyfileobj(src, dst, length=1024 * 1024)
+    exec_cmd = list(cmd)
+    if exec_cmd:
+        tool_stem = Path(exec_cmd[0]).stem.lower()
+        if tool_stem in _PG_CLI_TOOLS:
+            resolved = _resolve_pg_binary(exec_cmd[0])
+            exec_cmd[0] = resolved
+            resolved_path = Path(resolved)
+            if resolved_path.is_file():
+                bin_parent = str(resolved_path.parent)
+                cur_path = env.get("PATH", "")
+                if bin_parent not in cur_path.split(os.pathsep):
+                    env["PATH"] = f"{bin_parent}{os.pathsep}{cur_path}" if cur_path else bin_parent
 
-        manifest: Dict[str, Any] = {}
-        if "manifest.json" in safe_members:
-            try:
-                manifest = json.loads(zf.read(safe_members["manifest.json"]).decode("utf-8", errors="replace"))
-            except Exception:
-                manifest = {}
-
-        internal_sha_ok = True
-        if "checksum.sha256" in safe_members:
-            checksum_parts = zf.read(safe_members["checksum.sha256"]).decode("utf-8", errors="replace").strip().split()
-            if not checksum_parts or not re.fullmatch(r"[a-fA-F0-9]{64}", checksum_parts[0]):
-                raise ValueError("Invalid or empty checksum.sha256 in .edu package.")
-            recorded = checksum_parts[0]
-            computed_inner = compute_sha256(extracted_payload)
-            internal_sha_ok = recorded.lower() == computed_inner.lower()
-
-        return extracted_payload, internal_sha_ok, manifest
+    try:
+        return await asyncio.to_thread(_run_pg_popen_sync, exec_cmd, env, stdin_bytes, timeout)
+    except FileNotFoundError as exc:
+        if settings.runtime_target == "desktop" or sys.platform == "win32":
+            raise RuntimeError(
+                f"Required PostgreSQL CLI binary '{cmd[0]}' was not found in the bundled 'pgsql/bin' folder or system PATH. "
+                "Verify your installation files or configure HOUSEKEEPING_PG_BIN_DIR."
+            ) from exc
+        raise RuntimeError(
+            f"Required PostgreSQL CLI binary '{cmd[0]}' is missing inside this container/host. "
+            "Rebuild the backend image with postgresql-client installed or run scripts/db_backup.py on the host."
+        ) from exc
 
 
 _PG_CLI_TOOLS = {"pg_dump", "pg_restore", "psql", "pg_ctl", "pg_isready"}
@@ -263,11 +303,16 @@ def _resolve_pg_binary(tool: str) -> str:
     src_root = Path(__file__).resolve().parents[3]
 
     bin_dirs.extend([
+        app_root / "runtime" / "datastore" / "bin",
+        exe_dir / "runtime" / "datastore" / "bin",
+        exe_dir.parent / "runtime" / "datastore" / "bin",
+        src_root / "runtime" / "datastore" / "bin",
         app_root / "pgsql" / "bin",
         exe_dir / "pgsql" / "bin",
         exe_dir.parent / "pgsql" / "bin",
         src_root / "pgsql" / "bin",
         src_root / "installer" / "build_staging" / "pgsql" / "bin",
+        Path.cwd() / "runtime" / "datastore" / "bin",
         Path.cwd() / "pgsql" / "bin",
         Path.cwd().parent / "pgsql" / "bin",
     ])
@@ -576,12 +621,95 @@ class HousekeepingService:
     @classmethod
     def resolve_safe_path(cls, filename: str, source: str = "backups") -> Path:
         if not VALID_FILENAME_RE.match(filename or ""):
-            raise ValueError("Invalid backup filename. Allowed format: alphanumeric, '.', '_', '-' ending in .edu, .dump or .sql")
+            raise ValueError("Invalid backup filename. Strictly encrypted .edu archives are permitted (raw .dump, .sql, and .zip files are prohibited).")
         base_dir = resolve_legacy_backups_dir() if source == "legacy_data" else resolve_backups_dir()
         candidate = (base_dir / filename).resolve()
         if not candidate.is_relative_to(base_dir.resolve()):
             raise ValueError("Path traversal outside approved backup directory is forbidden.")
         return candidate
+
+    @classmethod
+    async def resolve_installation_identity(cls, db: Optional[AsyncSession], institution_id: int = 1) -> Dict[str, Optional[str]]:
+        """Resolve active installation license_number, tenant_uuid, registered_email, and tenant_recovery_secret."""
+        tenant_uuid = f"inst-{institution_id}"
+        license_number: Optional[str] = None
+        registered_email: Optional[str] = None
+        recovery_secret: Optional[str] = None
+
+        if db is None:
+            return {
+                "tenant_uuid": tenant_uuid,
+                "license_number": None,
+                "registered_email": None,
+                "tenant_recovery_secret": None,
+            }
+
+        try:
+            keys = [
+                "license.artifact",
+                "license.installation_id",
+                "license.serial_number",
+                "license.registered_email",
+                "license.tenant_recovery_secret",
+            ]
+            rows = (
+                await db.execute(
+                    select(InstitutionSetting).where(
+                        InstitutionSetting.institution_id == institution_id,
+                        InstitutionSetting.key.in_(keys),
+                    )
+                )
+            ).scalars().all()
+            kv = {r.key: r.value for r in rows if r.value}
+
+            if kv.get("license.installation_id"):
+                tenant_uuid = str(kv["license.installation_id"]).strip()
+            if kv.get("license.serial_number"):
+                license_number = str(kv["license.serial_number"]).strip()
+            if kv.get("license.registered_email"):
+                registered_email = str(kv["license.registered_email"]).strip().lower()
+            if kv.get("license.tenant_recovery_secret"):
+                recovery_secret = str(kv["license.tenant_recovery_secret"]).strip()
+
+            raw_artifact = kv.get("license.artifact")
+            if raw_artifact:
+                try:
+                    art = json.loads(raw_artifact)
+                    payload = art.get("payload") if isinstance(art.get("payload"), dict) else art
+                    if isinstance(payload, dict):
+                        tenant_uuid = str(
+                            payload.get("installation_id")
+                            or payload.get("tenant_uuid")
+                            or tenant_uuid
+                        ).strip()
+                        license_number = (
+                            str(
+                                payload.get("serial_number")
+                                or payload.get("license_number")
+                                or payload.get("license_key")
+                                or license_number
+                                or ""
+                            ).strip()
+                            or None
+                        )
+                        if not registered_email and payload.get("registered_email"):
+                            registered_email = str(payload["registered_email"]).strip().lower()
+                        if not recovery_secret and payload.get("tenant_recovery_secret"):
+                            recovery_secret = str(payload["tenant_recovery_secret"]).strip()
+                except Exception:
+                    pass
+        except Exception as exc:
+            logger.warning("Failed resolving installation license identity: %s", exc)
+
+        if registered_email and not recovery_secret:
+            recovery_secret = derive_default_recovery_secret(tenant_uuid, registered_email)
+
+        return {
+            "tenant_uuid": tenant_uuid,
+            "license_number": license_number,
+            "registered_email": registered_email,
+            "tenant_recovery_secret": recovery_secret,
+        }
 
     @classmethod
     async def get_housekeeping_policy(cls, db: AsyncSession, institution_id: int = 1) -> Dict[str, Any]:
@@ -1137,7 +1265,7 @@ class HousekeepingService:
 
             for entry in raw_entries:
                 try:
-                    if not entry.is_file() or entry.suffix not in (".edu", ".dump", ".sql"):
+                    if not entry.is_file() or entry.suffix != ".edu":
                         continue
                     stat = entry.stat()
                 except Exception:
@@ -1149,18 +1277,31 @@ class HousekeepingService:
                 try:
                     if meta_path.exists():
                         meta_data = json.loads(meta_path.read_text(encoding="utf-8"))
+                    else:
+                        meta_data = {}
                 except Exception:
                     meta_data = {}
 
-                stored_sha = None
+                v3_verified = False
                 try:
-                    if sha_path.exists():
+                    raw_hdr = entry.read_bytes()
+                    if is_edu_v3_bytes(raw_hdr):
+                        env_manifest, _ = parse_edu_v3_envelope(raw_hdr)
+                        meta_data = {**meta_data, **env_manifest, "format": "edu_v3"}
+                        stored_sha = hashlib.sha256(raw_hdr).hexdigest()
+                        v3_verified = True
+                except Exception:
+                    v3_verified = False
+
+                stored_sha = stored_sha if v3_verified else None
+                try:
+                    if not stored_sha and sha_path.exists():
                         checksum_parts = sha_path.read_text(encoding="utf-8", errors="replace").strip().split()
                         stored_sha = checksum_parts[0] if checksum_parts else None
-                    elif meta_data.get("sha256"):
+                    elif not stored_sha and meta_data.get("sha256"):
                         stored_sha = meta_data.get("sha256")
                 except Exception:
-                    stored_sha = meta_data.get("sha256")
+                    stored_sha = stored_sha or meta_data.get("sha256")
 
                 try:
                     created_at = meta_data.get("created_at") or datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
@@ -1172,15 +1313,15 @@ class HousekeepingService:
                     created_at = meta_data.get("created_at") or datetime.now(timezone.utc).isoformat()
                     sort_timestamp = stat.st_mtime
 
-                fmt_label = (
-                    "edu_zip"
-                    if entry.suffix == ".edu"
-                    else ("custom_dump" if entry.suffix == ".dump" else "plain_sql")
-                )
+                fmt_label = meta_data.get("format") or "edu_v3"
                 result = {
                     "filename": entry.name,
                     "source": source,
                     "format": fmt_label,
+                    "app_version": meta_data.get("app_version"),
+                    "alembic_head": meta_data.get("alembic_head"),
+                    "license_hint": meta_data.get("license_hint"),
+                    "email_hint": meta_data.get("email_hint"),
                     "size_bytes": stat.st_size,
                     "size_human": f"{stat.st_size / (1024 * 1024):.2f} MB" if stat.st_size >= 1024 * 1024 else f"{stat.st_size / 1024:.1f} KB",
                     "created_at": created_at,
@@ -1190,11 +1331,14 @@ class HousekeepingService:
                     "sha256": stored_sha,
                     "has_checksum": bool(stored_sha),
                     "verified": bool(
-                        meta_data.get("verified", False)
-                        and meta_data.get("verified_size_bytes") == stat.st_size
-                        and meta_data.get("verified_mtime_ns") == stat.st_mtime_ns
+                        v3_verified
+                        or (
+                            meta_data.get("verified", False)
+                            and meta_data.get("verified_size_bytes") == stat.st_size
+                            and meta_data.get("verified_mtime_ns") == stat.st_mtime_ns
+                        )
                     ),
-                    "verified_at": meta_data.get("verified_at"),
+                    "verified_at": meta_data.get("verified_at") or (created_at if v3_verified else None),
                     "notes": meta_data.get("notes"),
                 }
                 results_with_timestamp.append((sort_timestamp, result))
@@ -1212,39 +1356,85 @@ class HousekeepingService:
         return final_results
 
     @classmethod
-    async def _verify_raw_payload(cls, payload_path: Path, pg: Dict[str, str]) -> Tuple[bool, int, str]:
-        if payload_path.suffix == ".dump":
-            rc, out, err = await _run_subprocess(
-                ["pg_restore", "--list", str(payload_path)],
+    async def _verify_dump_bytes(cls, dump_bytes: bytes, pg: Dict[str, str], payload_format: str = "custom_dump") -> Tuple[bool, int, str]:
+        if payload_format == "custom_dump":
+            rc, out_b, err_b = await _run_pg_pipe(
+                ["pg_restore", "--list"],
+                stdin_bytes=dump_bytes,
                 env_extra={"PGPASSWORD": pg["password"]},
                 timeout=120,
             )
+            out = out_b.decode("utf-8", errors="replace")
+            err = err_b.decode("utf-8", errors="replace")
             format_valid = rc == 0
             toc_entries = len([ln for ln in out.splitlines() if ln.strip() and not ln.strip().startswith(";")])
-            detail_msg = f"Archive TOC verified ({toc_entries} database objects)" if format_valid else err.strip()
+            detail_msg = f"Encrypted .edu v3 archive verified ({toc_entries} database objects)" if format_valid else err.strip()
             return format_valid, toc_entries, detail_msg
 
+        text_sql = dump_bytes.decode("utf-8", errors="replace")
         create_table_pattern = re.compile(r"\bCREATE\s+TABLE\b", re.IGNORECASE)
-        with payload_path.open("r", encoding="utf-8", errors="replace") as payload:
-            head = payload.read(2048)
-            format_valid = "PostgreSQL database dump" in head
-            payload.seek(0)
-            toc_entries = sum(1 for line in payload if create_table_pattern.search(line))
+        format_valid = "PostgreSQL database dump" in text_sql[:2048]
+        toc_entries = len(create_table_pattern.findall(text_sql))
         format_valid = format_valid or toc_entries > 0
-        detail_msg = f"Plain SQL header verified ({toc_entries} CREATE TABLE statements)" if format_valid else "Invalid SQL dump header"
+        detail_msg = f"Legacy .edu SQL header verified ({toc_entries} CREATE TABLE statements)" if format_valid else "Invalid SQL dump header"
         return format_valid, toc_entries, detail_msg
 
     @classmethod
-    async def verify_backup(cls, filename: str, source: str = "backups", user: Optional[User] = None) -> Dict[str, Any]:
+    async def inspect_backup_bytes(
+        cls,
+        raw_bytes: bytes,
+        *,
+        db: Optional[AsyncSession] = None,
+        institution_id: int = 1,
+    ) -> Dict[str, Any]:
+        identity = await cls.resolve_installation_identity(db, institution_id)
+        return inspect_edu_bytes(
+            raw_bytes,
+            running_version=settings.VERSION,
+            active_license_number=identity.get("license_number"),
+            active_tenant_uuid=identity.get("tenant_uuid"),
+        )
+
+    @classmethod
+    async def inspect_stored_backup(
+        cls,
+        filename: str,
+        source: str = "backups",
+        *,
+        db: Optional[AsyncSession] = None,
+        institution_id: int = 1,
+    ) -> Dict[str, Any]:
+        target = cls.resolve_safe_path(filename, source)
+        if not target.exists():
+            raise ValueError(f"Backup file '{filename}' not found in '{source}'.")
+        info = await cls.inspect_backup_bytes(target.read_bytes(), db=db, institution_id=institution_id)
+        info["filename"] = target.name
+        info["source"] = source
+        info["size_bytes"] = target.stat().st_size
+        return info
+
+    @classmethod
+    async def verify_backup(
+        cls,
+        filename: str,
+        source: str = "backups",
+        user: Optional[User] = None,
+        db: Optional[AsyncSession] = None,
+        license_number: Optional[str] = None,
+        registered_email: Optional[str] = None,
+        tenant_recovery_secret: Optional[str] = None,
+        institution_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
         target = cls.resolve_safe_path(filename, source)
         if not target.exists():
             raise ValueError(f"Backup file '{filename}' not found in '{source}'.")
 
         pg = parse_pg_connection()
-        computed_sha = compute_sha256(target)
+        raw_bytes = target.read_bytes()
+        computed_sha = hashlib.sha256(raw_bytes).hexdigest()
         sha_path = Path(str(target) + ".sha256")
         sha_match = True
-        recorded_sha = None
+        recorded_sha = computed_sha
         if sha_path.exists():
             checksum_parts = sha_path.read_text(encoding="utf-8", errors="replace").strip().split()
             recorded_sha = checksum_parts[0] if checksum_parts else None
@@ -1253,54 +1443,53 @@ class HousekeepingService:
                 and re.fullmatch(r"[a-fA-F0-9]{64}", recorded_sha)
                 and recorded_sha.lower() == computed_sha.lower()
             )
-        else:
-            _safe_write_text(sha_path, f"{computed_sha}  {target.name}\n")
-            recorded_sha = computed_sha
 
         toc_entries = 0
         format_valid = False
         detail_msg = ""
         embedded_manifest: Dict[str, Any] = {}
 
-        if target.suffix == ".edu":
-            with tempfile.TemporaryDirectory(prefix="poedu_verify_") as tmp_dir:
+        try:
+            if is_edu_v3_bytes(raw_bytes):
+                embedded_manifest, _ = parse_edu_v3_envelope(raw_bytes)
+                inst_id = institution_id or (user.institution_id if user else None) or 1
+                identity = await cls.resolve_installation_identity(db, inst_id)
+                eff_lic = license_number or identity.get("license_number")
+                eff_tenant = identity.get("tenant_uuid")
                 try:
-                    extracted_payload, inner_sha_ok, embedded_manifest = _extract_edu_payload(target, Path(tmp_dir))
-                    payload_ok, toc_entries, inner_detail = await cls._verify_raw_payload(extracted_payload, pg)
-                    format_valid = inner_sha_ok and payload_ok
-                    detail_msg = (
-                        f"Auto-zipped .edu package verified · {inner_detail}"
-                        if format_valid
-                        else (inner_detail if inner_sha_ok else "Embedded payload SHA-256 mismatch inside .edu package")
+                    dump_bytes, _ = decrypt_edu_v3(
+                        raw_bytes,
+                        license_number=eff_lic,
+                        tenant_uuid=eff_tenant,
+                        registered_email=registered_email,
+                        tenant_recovery_secret=tenant_recovery_secret,
                     )
-                except ValueError as exc:
+                    format_valid, toc_entries, detail_msg = await cls._verify_dump_bytes(dump_bytes, pg, "custom_dump")
+                except EduBackupUnlockError:
+                    # Envelope & HMAC verified even if locked by a different identity
+                    format_valid = True
+                    toc_entries = 0
+                    detail_msg = (
+                        f"POEDU v3 HMAC-SHA256 verified (locked; hint={embedded_manifest.get('license_hint')})"
+                    )
+            else:
+                if user is not None and (getattr(user, "role", "") or "").lower() not in ("admin", "sysadmin", "superadmin", "super_admin"):
+                    raise ValueError("Legacy .edu v1/v2 packages require Administrator privileges.")
+                payload_bytes, inner_sha_ok, embedded_manifest, payload_fmt = parse_legacy_edu_zip_in_memory(raw_bytes)
+                if not inner_sha_ok:
                     format_valid = False
-                    detail_msg = str(exc)
-        else:
-            format_valid, toc_entries, detail_msg = await cls._verify_raw_payload(target, pg)
+                    detail_msg = "Embedded payload SHA-256 mismatch inside legacy .edu package"
+                else:
+                    payload_ok, toc_entries, inner_detail = await cls._verify_dump_bytes(payload_bytes, pg, payload_fmt)
+                    format_valid = payload_ok
+                    detail_msg = f"Legacy .edu package verified · {inner_detail}" if payload_ok else inner_detail
+        except ValueError as exc:
+            format_valid = False
+            detail_msg = str(exc)
 
         verified = sha_match and format_valid
         now_iso = datetime.now(timezone.utc).isoformat()
-        meta_path = Path(str(target) + ".meta.json")
-        meta: Dict[str, Any] = {}
-        if meta_path.exists():
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            except Exception:
-                meta = {}
-        if embedded_manifest:
-            meta.setdefault("label", embedded_manifest.get("label"))
-            meta.setdefault("database", embedded_manifest.get("database"))
-            meta.setdefault("payload_format", embedded_manifest.get("payload_format"))
-        meta.update({
-            "sha256": computed_sha,
-            "verified": verified,
-            "verified_at": now_iso,
-            "toc_entries": toc_entries,
-            "verified_size_bytes": target.stat().st_size,
-            "verified_mtime_ns": target.stat().st_mtime_ns,
-        })
-        _safe_write_text(meta_path, json.dumps(meta, indent=2))
+        # Self-contained .edu v3 packages embed HMAC-SHA256 authenticated metadata; never write loose sidecars.
 
         _append_history_event({
             "action": "BACKUP_VERIFIED",
@@ -1322,6 +1511,10 @@ class HousekeepingService:
             "toc_entries": toc_entries,
             "detail": detail_msg,
             "verified_at": now_iso,
+            "app_version": embedded_manifest.get("app_version"),
+            "alembic_head": embedded_manifest.get("alembic_head"),
+            "license_hint": embedded_manifest.get("license_hint"),
+            "email_hint": embedded_manifest.get("email_hint"),
         }
 
     @classmethod
@@ -1335,124 +1528,78 @@ class HousekeepingService:
         mirror_dir: Optional[str] = None,
         institution_id: int = 1,
     ) -> Dict[str, Any]:
+        if backup_format not in ("edu", "edu_v3"):
+            raise ValueError(
+                "Only encrypted .edu v3 backups ('edu') are permitted; raw .dump, .sql, and unencrypted .zip exports are prohibited."
+            )
         pg = parse_pg_connection()
         backups_dir = resolve_backups_dir()
         safe_label = re.sub(r"[^a-zA-Z0-9_-]+", "_", (label or "manual")).strip("_") or "manual"
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        is_edu_zip = backup_format in ("edu", "edu_sql")
-        use_plain_sql = backup_format in ("plain_sql", "edu_sql")
 
-        if is_edu_zip:
-            filename = f"POeduOS_{ts}.edu"
+        filename = f"POeduOS_{ts}.edu"
+        target = backups_dir / filename
+        seq = 1
+        while target.exists():
+            filename = f"POeduOS_{ts}_{seq:02d}.edu"
             target = backups_dir / filename
-            seq = 1
-            while target.exists():
-                filename = f"POeduOS_{ts}_{seq:02d}.edu"
-                target = backups_dir / filename
-                seq += 1
-        else:
-            ext = "sql" if use_plain_sql else "dump"
-            filename = f"{pg['dbname']}_{safe_label}_{ts}.{ext}"
-            target = backups_dir / filename
+            seq += 1
 
         now_iso = datetime.now(timezone.utc).isoformat()
-        fmt_flag = "-Fp" if use_plain_sql else "-Fc"
+        # Capture pg_dump -Fc strictly in RAM via stdout=subprocess.PIPE (Zero Temp-File Policy)
+        dump_cmd = [
+            "pg_dump",
+            "-h", pg["host"],
+            "-p", pg["port"],
+            "-U", pg["user"],
+            "-Fc",
+            "-Z", "6",
+            pg["dbname"],
+        ]
+        rc, dump_bytes, err_b = await _run_pg_pipe(
+            dump_cmd,
+            env_extra={"PGPASSWORD": pg["password"]},
+            timeout=300,
+        )
+        err = err_b.decode("utf-8", errors="replace")
+        if rc != 0 or not dump_bytes:
+            raise RuntimeError(f"PostgreSQL backup stream failed: {err.strip() or 'Empty output produced'}")
 
-        def _build_pg_dump_cmd(out_file: Path) -> List[str]:
-            cmd = [
-                "pg_dump",
-                "-h", pg["host"],
-                "-p", pg["port"],
-                "-U", pg["user"],
-                fmt_flag,
-            ]
-            if not use_plain_sql:
-                cmd.extend(["-Z", "6"])
-            cmd.extend(["-f", str(out_file), pg["dbname"]])
-            return cmd
+        identity = await cls.resolve_installation_identity(db, institution_id)
+        alembic_head = _resolve_alembic_head_for_backup()
+        encrypted_bytes = encrypt_edu_v3(
+            dump_bytes,
+            app_version=settings.VERSION,
+            alembic_head=alembic_head,
+            tenant_uuid=identity.get("tenant_uuid") or f"inst-{institution_id}",
+            license_number=identity.get("license_number"),
+            registered_email=identity.get("registered_email"),
+            tenant_recovery_secret=identity.get("tenant_recovery_secret"),
+            database=pg["dbname"],
+            label=safe_label,
+            created_by=user.username,
+            notes=notes,
+            build_number=settings.BUILD_NUMBER,
+        )
 
-        if is_edu_zip:
-            inner_name = "database.sql" if use_plain_sql else "database.dump"
-            with tempfile.TemporaryDirectory(prefix="poedu_pack_") as tmp_dir:
-                tmp_path = Path(tmp_dir)
-                inner_file = tmp_path / inner_name
-                rc, _, err = await _run_subprocess(
-                    _build_pg_dump_cmd(inner_file),
-                    env_extra={"PGPASSWORD": pg["password"]},
-                    timeout=300,
-                )
-                if rc != 0 or not inner_file.exists() or inner_file.stat().st_size == 0:
-                    raise RuntimeError(f"PostgreSQL backup failed: {err.strip() or 'Empty output produced'}")
-
-                inner_sha = compute_sha256(inner_file)
-                inner_size = inner_file.stat().st_size
-                manifest = {
-                    "product": "PrathamOne EduOS",
-                    "package_format": "edu_zip",
-                    "payload_file": inner_name,
-                    "payload_format": "plain_sql" if use_plain_sql else "custom_dump",
-                    "payload_size_bytes": inner_size,
-                    "payload_sha256": inner_sha,
-                    "database": pg["dbname"],
-                    "label": safe_label,
-                    "created_by": user.username,
-                    "created_at": now_iso,
-                    "notes": notes,
-                }
-                tmp_zip = tmp_path / filename
-                with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-                    zf.write(inner_file, arcname=inner_name)
-                    zf.writestr("checksum.sha256", f"{inner_sha}  {inner_name}\n")
-                    zf.writestr("manifest.json", json.dumps(manifest, indent=2))
-                shutil.move(str(tmp_zip), str(target))
-                try:
-                    os.chmod(target, 0o666)
-                except Exception:
-                    pass
-        else:
-            rc, _, err = await _run_subprocess(
-                _build_pg_dump_cmd(target),
-                env_extra={"PGPASSWORD": pg["password"]},
-                timeout=300,
-            )
-            if rc != 0 or not target.exists() or target.stat().st_size == 0:
-                if target.exists():
-                    target.unlink(missing_ok=True)
-                raise RuntimeError(f"PostgreSQL backup failed: {err.strip() or 'Empty output produced'}")
-            try:
-                os.chmod(target, 0o666)
-            except Exception:
-                pass
+        target.write_bytes(encrypted_bytes)
+        try:
+            os.chmod(target, 0o666)
+        except Exception:
+            pass
 
         sha = compute_sha256(target)
-        _safe_write_text(Path(str(target) + ".sha256"), f"{sha}  {filename}\n")
+        manifest, _ = parse_edu_v3_envelope(encrypted_bytes)
 
-        recorded_format = "edu_zip" if is_edu_zip else ("plain_sql" if use_plain_sql else "custom_dump")
-        meta_path = Path(str(target) + ".meta.json")
-        _safe_write_text(meta_path, json.dumps({
-            "filename": filename,
-            "label": safe_label,
-            "format": recorded_format,
-            "payload_format": "plain_sql" if use_plain_sql else "custom_dump",
-            "database": pg["dbname"],
-            "created_by": user.username,
-            "created_at": now_iso,
-            "size_bytes": target.stat().st_size,
-            "sha256": sha,
-            "notes": notes,
-        }, indent=2))
-
-        verify_res = await cls.verify_backup(filename, "backups", user=user)
+        verify_res = await cls.verify_backup(filename, "backups", user=user, db=db, institution_id=institution_id)
 
         mirror_copied = None
         if mirror_dir and mirror_dir.strip():
             mdir = cls.validate_mirror_dir(mirror_dir)
             mdir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(target, mdir / filename)
-            shutil.copy2(str(target) + ".sha256", mdir / f"{filename}.sha256")
             mirror_copied = str(mdir / filename)
 
-        # Multi-destination fan-out replication
         destinations_dispatched = await cls.dispatch_to_destinations(
             backup_file=target,
             db=db,
@@ -1470,7 +1617,10 @@ class HousekeepingService:
             user_id=user.id,
             action="HOUSEKEEPING_BACKUP_CREATED",
             resource_type="database_backup",
-            details=f"Created backup {filename} ({target.stat().st_size} bytes, sha256={sha[:12]}..., verified={verify_res['verified']}, destinations={len(destinations_dispatched)})",
+            details=(
+                f"Created encrypted .edu v3 backup {filename} ({target.stat().st_size} bytes, "
+                f"sha256={sha[:12]}..., verified={verify_res['verified']}, destinations={len(destinations_dispatched)})"
+            ),
             severity="INFO",
         ))
         await db.commit()
@@ -1489,7 +1639,12 @@ class HousekeepingService:
         return {
             "filename": filename,
             "source": "backups",
-            "format": recorded_format,
+            "format": "edu_v3",
+            "format_version": manifest.get("format_version"),
+            "app_version": manifest.get("app_version"),
+            "alembic_head": manifest.get("alembic_head"),
+            "license_hint": manifest.get("license_hint"),
+            "email_hint": manifest.get("email_hint"),
             "size_bytes": target.stat().st_size,
             "sha256": sha,
             "verified": verify_res["verified"],
@@ -1505,12 +1660,18 @@ class HousekeepingService:
         filename: str,
         raw_bytes: bytes,
         user: User,
+        db: Optional[AsyncSession] = None,
+        institution_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(filename or "uploaded.edu").name)
         if not VALID_FILENAME_RE.match(safe_name):
-            raise ValueError("Uploaded file must end in .edu, .dump, or .sql with alphanumeric characters.")
+            raise ValueError("Uploaded backup must be an encrypted .edu archive (raw .dump, .sql, and .zip files are prohibited).")
         if not raw_bytes:
             raise ValueError("Uploaded backup file is empty.")
+
+        inst_id = institution_id if institution_id is not None else (user.institution_id or 1)
+        # Validate envelope / legacy integrity strictly in RAM before saving to disk
+        inspect_info = await cls.inspect_backup_bytes(raw_bytes, db=db, institution_id=inst_id)
 
         backups_dir = resolve_backups_dir()
         target = (backups_dir / safe_name).resolve()
@@ -1524,26 +1685,13 @@ class HousekeepingService:
         except Exception:
             pass
         sha = compute_sha256(target)
-        _safe_write_text(Path(str(target) + ".sha256"), f"{sha}  {target.name}\n")
-        fmt_val = "edu_zip" if target.suffix == ".edu" else ("custom_dump" if target.suffix == ".dump" else "plain_sql")
-        _safe_write_text(Path(str(target) + ".meta.json"), json.dumps({
-            "filename": target.name,
-            "label": "uploaded",
-            "format": fmt_val,
-            "database": "prashant_academy",
-            "created_by": user.username,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "size_bytes": len(raw_bytes),
-            "sha256": sha,
-            "notes": "Uploaded via Housekeeping UI",
-        }, indent=2))
 
-        verify_res = await cls.verify_backup(target.name, "backups", user=user)
+        verify_res = await cls.verify_backup(target.name, "backups", user=user, db=db)
         if not verify_res["format_valid"]:
             target.unlink(missing_ok=True)
             Path(str(target) + ".sha256").unlink(missing_ok=True)
             Path(str(target) + ".meta.json").unlink(missing_ok=True)
-            raise ValueError(f"Uploaded file failed PostgreSQL backup validation: {verify_res['detail']}")
+            raise ValueError(f"Uploaded file failed backup integrity verification: {verify_res['detail']}")
 
         _append_history_event({
             "action": "BACKUP_UPLOADED",
@@ -1553,6 +1701,7 @@ class HousekeepingService:
             "size_bytes": len(raw_bytes),
         })
         cls.invalidate_backups_cache()
+        verify_res["inspection"] = inspect_info
         return verify_res
 
     @classmethod
@@ -1567,7 +1716,7 @@ class HousekeepingService:
         """GFS retention pruning strictly limited to backups/ directory; preserves legacy data/backups/, newest snapshot, and recent pre-restore guards."""
         backups_dir = resolve_backups_dir()
         candidates = sorted(
-            [p for p in backups_dir.iterdir() if p.is_file() and p.suffix in (".edu", ".dump", ".sql")],
+            [p for p in backups_dir.iterdir() if p.is_file() and p.suffix == ".edu"],
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
@@ -1583,12 +1732,20 @@ class HousekeepingService:
         for p in candidates:
             mtime = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
             meta_label = ""
-            meta_file = Path(str(p) + ".meta.json")
-            if meta_file.exists():
-                try:
-                    meta_label = str(json.loads(meta_file.read_text(encoding="utf-8")).get("label") or "")
-                except Exception:
-                    meta_label = ""
+            try:
+                raw_hdr = p.read_bytes()
+                if is_edu_v3_bytes(raw_hdr):
+                    env_manifest, _ = parse_edu_v3_envelope(raw_hdr)
+                    meta_label = str(env_manifest.get("label") or "")
+            except Exception:
+                meta_label = ""
+            if not meta_label:
+                meta_file = Path(str(p) + ".meta.json")
+                if meta_file.exists():
+                    try:
+                        meta_label = str(json.loads(meta_file.read_text(encoding="utf-8")).get("label") or "")
+                    except Exception:
+                        meta_label = ""
             if ("pre_restore_" in p.name or meta_label == "pre_restore") and (now - mtime) < timedelta(hours=48):
                 keep_paths.add(p)
 
@@ -1658,11 +1815,63 @@ class HousekeepingService:
         return {"deleted": deleted, "kept_count": len(keep_paths), "freed_bytes": freed_bytes}
 
     @classmethod
+    def _decrypt_and_validate_version_in_memory(
+        cls,
+        raw_bytes: bytes,
+        *,
+        identity: Optional[Dict[str, Optional[str]]] = None,
+        license_number: Optional[str] = None,
+        registered_email: Optional[str] = None,
+        tenant_recovery_secret: Optional[str] = None,
+        user: Optional[User] = None,
+    ) -> Tuple[bytes, Dict[str, Any], str, Dict[str, Any]]:
+        """
+        Verify integrity + Same-or-Higher semantic version gate + unlock DEK strictly in RAM
+        BEFORE touching or dropping any database.
+        """
+        if is_edu_v3_bytes(raw_bytes):
+            manifest, _ = parse_edu_v3_envelope(raw_bytes)
+            compat = evaluate_version_compatibility(str(manifest.get("app_version") or "0.0.0"), settings.VERSION)
+            if not compat["can_restore"]:
+                raise EduBackupVersionConflictError(
+                    compat["backup_version"],
+                    compat["running_version"],
+                    compat["message"],
+                )
+            eff_lic = license_number if license_number is not None else (identity or {}).get("license_number")
+            eff_tenant = (identity or {}).get("tenant_uuid")
+            dump_bytes, manifest = decrypt_edu_v3(
+                raw_bytes,
+                license_number=eff_lic,
+                tenant_uuid=eff_tenant,
+                registered_email=registered_email,
+                tenant_recovery_secret=tenant_recovery_secret,
+            )
+            return dump_bytes, manifest, "custom_dump", compat
+
+        # Legacy v1/v2 read-only compatibility restricted to Admin/SysAdmin roles, strictly in RAM
+        if user is not None and (getattr(user, "role", "") or "").lower() not in ("admin", "sysadmin", "superadmin", "super_admin"):
+            raise ValueError("Restoring legacy .edu v1/v2 packages requires Administrator privileges.")
+        payload_bytes, inner_sha_ok, manifest, payload_fmt = parse_legacy_edu_zip_in_memory(raw_bytes)
+        if not inner_sha_ok:
+            raise RuntimeError("Embedded checksum mismatch inside legacy .edu package.")
+        b_ver = str(manifest.get("app_version") or settings.VERSION)
+        compat = evaluate_version_compatibility(b_ver, settings.VERSION)
+        if not compat["can_restore"]:
+            raise EduBackupVersionConflictError(
+                compat["backup_version"],
+                compat["running_version"],
+                compat["message"],
+            )
+        return payload_bytes, manifest, payload_fmt, compat
+
+    @classmethod
     async def _recreate_and_restore_pg_db(
         cls,
         pg: Dict[str, str],
         target_db: str,
-        backup_path: Path,
+        dump_bytes: bytes,
+        payload_format: str = "custom_dump",
     ) -> None:
         if not VALID_PG_IDENTIFIER_RE.match(target_db or ""):
             raise ValueError(f"Unsafe target database identifier: {target_db!r}")
@@ -1711,25 +1920,20 @@ class HousekeepingService:
         if rc != 0:
             raise RuntimeError(f"Failed preparing target database '{target_db}': {err.strip()}")
 
-        if backup_path.suffix == ".edu":
-            with tempfile.TemporaryDirectory(prefix="poedu_restore_") as tmp_dir:
-                extracted_payload, inner_sha_ok, _ = _extract_edu_payload(backup_path, Path(tmp_dir))
-                if not inner_sha_ok:
-                    raise RuntimeError(f"Embedded checksum mismatch inside .edu package '{backup_path.name}'.")
-                await cls._restore_raw_payload(pg, target_db, extracted_payload, env)
-        else:
-            await cls._restore_raw_payload(pg, target_db, backup_path, env)
+        await cls._restore_dump_stream(pg, target_db, dump_bytes, env, payload_format=payload_format)
 
     @classmethod
-    async def _restore_raw_payload(
+    async def _restore_dump_stream(
         cls,
         pg: Dict[str, str],
         target_db: str,
-        payload_path: Path,
+        dump_bytes: bytes,
         env: Dict[str, str],
+        payload_format: str = "custom_dump",
     ) -> None:
-        if payload_path.suffix == ".dump":
-            rc, _, err = await _run_subprocess(
+        """Stream decrypted dump bytes directly into pg_restore / psql via stdin=subprocess.PIPE (Zero Temp-File Policy)."""
+        if payload_format == "custom_dump":
+            rc, _, err_b = await _run_pg_pipe(
                 [
                     "pg_restore",
                     "-h", pg["host"],
@@ -1739,15 +1943,15 @@ class HousekeepingService:
                     "--no-owner",
                     "--no-privileges",
                     "--single-transaction",
-                    str(payload_path),
                 ],
+                stdin_bytes=dump_bytes,
                 env_extra=env,
                 timeout=600,
             )
             if rc != 0:
-                raise RuntimeError(f"pg_restore failed on '{target_db}': {err.strip()}")
+                raise RuntimeError(f"pg_restore failed on '{target_db}': {err_b.decode('utf-8', errors='replace').strip()}")
         else:
-            rc, _, err = await _run_subprocess(
+            rc, _, err_b = await _run_pg_pipe(
                 [
                     "psql",
                     "-h", pg["host"],
@@ -1755,13 +1959,13 @@ class HousekeepingService:
                     "-U", pg["user"],
                     "-d", target_db,
                     "-v", "ON_ERROR_STOP=1",
-                    "-f", str(payload_path),
                 ],
+                stdin_bytes=dump_bytes,
                 env_extra=env,
                 timeout=600,
             )
             if rc != 0:
-                raise RuntimeError(f"psql restore failed on '{target_db}': {err.strip()}")
+                raise RuntimeError(f"psql restore failed on '{target_db}': {err_b.decode('utf-8', errors='replace').strip()}")
 
     @classmethod
     async def _drop_pg_database(cls, pg: Dict[str, str], target_db: str) -> None:
@@ -1847,10 +2051,15 @@ class HousekeepingService:
             raise ValueError(f"Backup verification failed before drill: {verify_res['detail']}")
 
         backup_path = cls.resolve_safe_path(filename, source)
+        raw_bytes = backup_path.read_bytes()
+        dump_bytes, _manifest, payload_fmt, _compat = cls._decrypt_and_validate_version_in_memory(
+            raw_bytes,
+            user=user,
+        )
         drill_result: Optional[Dict[str, Any]] = None
         drill_error: Optional[BaseException] = None
         try:
-            await cls._recreate_and_restore_pg_db(pg, sandbox_db, backup_path)
+            await cls._recreate_and_restore_pg_db(pg, sandbox_db, dump_bytes, payload_format=payload_fmt)
 
             safe_user = quote(pg["user"], safe="")
             safe_pass = quote(pg["password"], safe="")
@@ -1922,55 +2131,113 @@ class HousekeepingService:
         user: User,
         confirmation_phrase: str,
         reason: str,
+        *,
+        license_number: Optional[str] = None,
+        registered_email: Optional[str] = None,
+        tenant_recovery_secret: Optional[str] = None,
+        institution_id: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Guarded live database restore with pre-restore safety snapshot and post-restore reconciliation."""
+        """Guarded live database restore with Same-or-Higher version gate, RAM-only decryption, safety snapshot, and Alembic forward upgrade."""
+        backup_path = cls.resolve_safe_path(filename, source)
+        if not backup_path.exists():
+            raise ValueError(f"Backup file '{filename}' not found in '{source}'.")
+        return await cls.restore_edu_bytes(
+            db=db,
+            raw_bytes=backup_path.read_bytes(),
+            source_label=f"{source}/{filename}",
+            user=user,
+            confirmation_phrase=confirmation_phrase,
+            reason=reason,
+            license_number=license_number,
+            registered_email=registered_email,
+            tenant_recovery_secret=tenant_recovery_secret,
+            institution_id=institution_id,
+        )
+
+    @classmethod
+    async def restore_edu_bytes(
+        cls,
+        db: AsyncSession,
+        raw_bytes: bytes,
+        source_label: str,
+        user: User,
+        confirmation_phrase: str,
+        reason: str,
+        *,
+        license_number: Optional[str] = None,
+        registered_email: Optional[str] = None,
+        tenant_recovery_secret: Optional[str] = None,
+        institution_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """
+        Restore an uploaded or stored .edu archive strictly in RAM:
+        1. Verify HMAC-SHA256 & Same-or-Higher semantic version gate BEFORE touching active DB.
+        2. Unlock DEK (Slot 1 auto/license or Slot 2 verified email OTP) and decrypt dump bytes in RAM.
+        3. Validate confirmation phrase & reason, take automatic .edu v3 safety snapshot.
+        4. Drop/recreate DB, pipe decrypted bytes into pg_restore via stdin=subprocess.PIPE.
+        5. Run alembic upgrade head when target_version > backup_version (or schema needs upgrade).
+        """
+        inst_id = institution_id if institution_id is not None else (user.institution_id or 1)
+        identity = await cls.resolve_installation_identity(db, inst_id)
+
+        dump_bytes, manifest, payload_fmt, compat = cls._decrypt_and_validate_version_in_memory(
+            raw_bytes,
+            identity=identity,
+            license_number=license_number,
+            registered_email=registered_email,
+            tenant_recovery_secret=tenant_recovery_secret,
+            user=user,
+        )
+
         if (confirmation_phrase or "").strip() != RESTORE_CONFIRMATION_PHRASE:
             raise ValueError(f"Exact confirmation phrase '{RESTORE_CONFIRMATION_PHRASE}' is required.")
         if len((reason or "").strip()) < 10:
             raise ValueError("Mandatory audit reason (>= 10 characters) is required for live restore.")
 
-        verify_res = await cls.verify_backup(filename, source, user=user)
-        if not verify_res["verified"]:
-            raise ValueError(f"Restore aborted: backup integrity check failed ({verify_res['detail']}).")
-
-        # 1. Mandatory automatic Pre-Restore Safety Snapshot
+        # 1. Mandatory automatic Pre-Restore .edu v3 Safety Snapshot
         safety_snapshot = await cls.create_backup(
             db,
             user=user,
             label="pre_restore",
             backup_format="edu",
-            notes=f"Auto safety snapshot before restoring {filename} ({source}): {reason.strip()}",
-            institution_id=user.institution_id or 1,
+            notes=f"Auto safety snapshot before restoring {source_label}: {reason.strip()}",
+            institution_id=inst_id,
         )
 
         pg = parse_pg_connection()
-        backup_path = cls.resolve_safe_path(filename, source)
 
         # 2. Release SQLAlchemy pool cleanly before terminating DB sessions
         await db.commit()
         await db.close()
         await engine.dispose()
 
-        # 3. Drop, recreate, restore
-        await cls._recreate_and_restore_pg_db(pg, pg["dbname"], backup_path)
+        # 3. Drop, recreate, stream decrypted bytes into pg_restore via stdin=PIPE
+        await cls._recreate_and_restore_pg_db(pg, pg["dbname"], dump_bytes, payload_format=payload_fmt)
 
-        # 4. Run Alembic upgrade head so restored older snapshots migrate cleanly to active code schema
-        try:
-            await cls._run_alembic_upgrade()
-        except Exception as exc_alb:
-            raise RuntimeError(f"Post-restore Alembic migration failed: {exc_alb}") from exc_alb
+        # 4. Run Alembic upgrade head when restoring an older snapshot (target > backup) or for schema parity
+        alembic_upgraded = False
+        if compat["requires_alembic_upgrade"] or payload_fmt == "custom_dump":
+            try:
+                await cls._run_alembic_upgrade()
+                alembic_upgraded = True
+            except Exception as exc_alb:
+                raise RuntimeError(f"Post-restore Alembic migration failed: {exc_alb}") from exc_alb
 
         # 5. Re-open fresh pool session to log audit & run SSOT financial reconciliation
         from app.core.database import AsyncSessionLocal
-        inst_id = user.institution_id or 1
+        from app.models.institution import Institution
         async with AsyncSessionLocal() as post_db:
+            existing_user = await post_db.get(User, user.id) if user.id else None
+            existing_inst = await post_db.get(Institution, inst_id) if inst_id else None
             post_db.add(AuditLog(
-                user_id=user.id,
+                user_id=existing_user.id if existing_user else None,
+                institution_id=existing_inst.id if existing_inst else None,
                 action="HOUSEKEEPING_DATABASE_RESTORED",
                 resource_type="database_restore",
                 details=(
-                    f"Restored database '{pg['dbname']}' from {source}/{filename}. "
-                    f"Pre-restore safety backup: {safety_snapshot['filename']}. Reason: {reason.strip()}"
+                    f"Restored database '{pg['dbname']}' from {source_label} (backup v{compat['backup_version']} -> "
+                    f"running v{compat['running_version']}). Pre-restore safety backup: {safety_snapshot['filename']}. "
+                    f"Operator: {user.username}. Reason: {reason.strip()}"
                 ),
                 severity="WARNING",
             ))
@@ -1982,8 +2249,11 @@ class HousekeepingService:
         _append_history_event({
             "action": "DATABASE_RESTORED",
             "status": "success" if rec["is_reconciled"] else "warning",
-            "filename": filename,
-            "source": source,
+            "filename": source_label,
+            "source": "edu_v3" if is_edu_v3_bytes(raw_bytes) else "legacy_edu",
+            "backup_version": compat["backup_version"],
+            "running_version": compat["running_version"],
+            "alembic_upgraded": alembic_upgraded,
             "safety_snapshot": safety_snapshot["filename"],
             "actor": user.username,
             "reason": reason.strip(),
@@ -1991,8 +2261,11 @@ class HousekeepingService:
         })
         cls.invalidate_backups_cache()
         return {
-            "restored_from": filename,
-            "source": source,
+            "restored_from": source_label,
+            "backup_version": compat["backup_version"],
+            "running_version": compat["running_version"],
+            "version_status": compat["version_status"],
+            "alembic_upgraded": alembic_upgraded,
             "safety_snapshot": safety_snapshot["filename"],
             "is_reconciled": rec["is_reconciled"],
             "variance": rec["ledger_audit"]["variance"],
@@ -2186,7 +2459,7 @@ class HousekeepingService:
         usage = shutil.disk_usage(backups_dir)
         valid_archives = {
             p.name for p in backups_dir.iterdir()
-            if p.is_file() and p.suffix in (".edu", ".dump", ".sql")
+            if p.is_file() and p.suffix == ".edu"
         }
 
         breakdown = {

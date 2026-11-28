@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-16
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description License activation, signed snapshot storage, status, and API enforcement.
 #  */
@@ -160,6 +160,7 @@ _ROUTE_MODULES = (
     ("/governance", "administration"),
     ("/security/device-binding", "administration"),
     ("/housekeeping", "housekeeping"),
+    ("/backup", "housekeeping"),
     ("/help", "core"),
     ("/codex", "developer_tools"),
     ("/training", "training"),
@@ -813,8 +814,8 @@ def _is_evaluation_read_allowed(request: Request, policy: dict) -> bool:
         or any(path == p or path.startswith(f"{p}/") for p in _FEE_ANALYTICS_REPORT_PATHS)
     )
     is_export = path == "/api/v1/import-export/export" or path.endswith("/export")
-    backup_root = "/api/v1/housekeeping/backups"
-    is_backup = path == backup_root or path.startswith(f"{backup_root}/")
+    backup_roots = ("/api/v1/housekeeping/backups", "/api/v1/backup")
+    is_backup = any(path == root or path.startswith(f"{root}/") for root in backup_roots)
     is_dashboard = (
         path == "/api/v1/dashboard"
         or path.startswith("/api/v1/dashboard/")

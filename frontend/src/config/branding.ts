@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-05
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
  * @description Master branding configuration and dynamic identity resolver for PrathamOne Academy and tenant institutions.
  */
@@ -124,7 +124,7 @@ export const BRANDING_CONFIG = {
   monogram: 'YC' as string,
   version: pkg.version || '1.0.0',
   versionDisplay: `v${pkg.version || '1.0.0'}`,
-  buildNumber: '2026.11.28-REV-354-v1.194.2-95B9829D',
+  buildNumber: '2026.11.28-REV-355-v1.194.3-197B0C4F',
   releaseChannel: 'Release Candidate',
   releaseStatus: 'Minor Release Candidate',
   releaseDate: '2026-11-28',
@@ -740,4 +740,35 @@ export function useBranding(): ResolvedBranding {
   }, [resolved.colors.primary, resolved.colors.secondary, resolved.colors.accent, resolved.assets.faviconUrl])
 
   return resolved
+}
+
+/**
+ * Dynamically resolves the active software version from live /health metadata (backed by config VERSION)
+ * with build-time package.json fallback so footer badges never drift from the running backend.
+ */
+export function useLiveVersionDisplay(): string {
+  const activeClient = useContext(QueryClientContext)
+  const isTestEnv =
+    typeof window !== 'undefined' &&
+    Boolean((window as any).__VITEST__ || (import.meta as any).env?.MODE === 'test')
+
+  const { data: liveVersion } = useQuery(
+    {
+      queryKey: ['live_health_version'],
+      queryFn: async () => {
+        const resp = await fetch('/health', { cache: 'no-store' })
+        if (!resp.ok) return null
+        const payload = await resp.json()
+        return typeof payload?.version === 'string' && payload.version.trim()
+          ? payload.version.trim()
+          : null
+      },
+      enabled: !isTestEnv && typeof fetch === 'function',
+      staleTime: 1000 * 60 * 5,
+      retry: false,
+    },
+    activeClient ?? fallbackQueryClient
+  )
+
+  return liveVersion ? `v${liveVersion}` : BRANDING_CONFIG.versionDisplay
 }

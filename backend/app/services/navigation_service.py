@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-10
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description Domain service for user-defined menus, role-based navigation defaults, usage telemetry, and intelligent recommendations.
 #  */
@@ -40,6 +40,22 @@ CANONICAL_MODULES: List[Dict[str, Any]] = [
         "sub_items": [],
     },
     {
+        "id": "catalogue",
+        "label": "Master Catalogues",
+        "category": "core",
+        "default_path": "/catalogue",
+        "icon": "FolderTree",
+        "required_permission": None,
+        "sysadmin_only": False,
+        "sub_items": [
+            {"id": "catalogue_overview", "label": "Overview & Telemetry", "to": "/catalogue"},
+            {"id": "catalogue_academic", "label": "Academic Masters", "to": "/catalogue#academic"},
+            {"id": "catalogue_people", "label": "People & Rosters", "to": "/catalogue#people"},
+            {"id": "catalogue_finance", "label": "Finance Masters", "to": "/catalogue#finance"},
+            {"id": "catalogue_integrity", "label": "Integrity Scanner", "to": "/catalogue#integrity"},
+        ],
+    },
+    {
         "id": "academic",
         "label": "Academic Structure",
         "category": "academic",
@@ -49,6 +65,7 @@ CANONICAL_MODULES: List[Dict[str, Any]] = [
         "sysadmin_only": False,
         "sub_items": [
             {"id": "academic_structure", "label": "Structure & Batches", "to": "/academic"},
+            {"id": "academic_catalogue", "label": "Master Catalogue Hub", "to": "/catalogue"},
             {"id": "academic_boards", "label": "Boards", "to": "/academic/boards"},
             {"id": "academic_classes", "label": "Classes & Standards", "to": "/academic/classes"},
             {"id": "academic_subjects", "label": "Subjects", "to": "/academic/subjects"},
@@ -111,10 +128,25 @@ CANONICAL_MODULES: List[Dict[str, Any]] = [
             {"id": "fees_structures", "label": "Fee Structures", "to": "/fees/structures"},
             {"id": "fees_invoicing", "label": "Fee Invoicing", "to": "/fees/invoicing"},
             {"id": "fees_collection", "label": "Collection Desk", "to": "/fees/collection"},
+            {"id": "fees_payments", "label": "Payment Ledger", "to": "/payments"},
             {"id": "fees_defaulters", "label": "Defaulters & Dues", "to": "/fees/defaulters"},
             {"id": "fees_concessions", "label": "Concessions & Waivers", "to": "/fees/concessions"},
             {"id": "fees_online_gateway", "label": "Online Gateway", "to": "/fees/online-gateway"},
             {"id": "fees_reports", "label": "Financial Daybook", "to": "/fees/reports"},
+        ],
+    },
+    {
+        "id": "expenses",
+        "label": "Daily Expenses & Cash",
+        "category": "finance",
+        "default_path": "/expenses",
+        "icon": "Wallet",
+        "required_permission": None,
+        "sysadmin_only": False,
+        "sub_items": [
+            {"id": "expenses_register", "label": "Expense Register", "to": "/expenses"},
+            {"id": "expenses_cash_closing", "label": "Cash Register & Closing", "to": "/cash-register"},
+            {"id": "expenses_cashbook", "label": "Daily Cash Book", "to": "/cashbook"},
         ],
     },
     {
@@ -218,6 +250,21 @@ CANONICAL_MODULES: List[Dict[str, Any]] = [
         ],
     },
     {
+        "id": "planning",
+        "label": "Tasks & Planning Center",
+        "category": "operations",
+        "default_path": "/planning",
+        "icon": "CalendarDays",
+        "required_permission": "planning:view",
+        "sysadmin_only": False,
+        "sub_items": [
+            {"id": "planning_kanban", "label": "Tasks Kanban Board", "to": "/planning?view=kanban"},
+            {"id": "planning_calendar", "label": "Deadlines & Calendar", "to": "/planning?view=calendar"},
+            {"id": "planning_agenda", "label": "Daily Agenda", "to": "/planning?view=agenda"},
+            {"id": "planning_timeline", "label": "Workload & Timeline", "to": "/planning?view=timeline"},
+        ],
+    },
+    {
         "id": "homework",
         "label": "Homework & Assignments",
         "category": "academic",
@@ -233,6 +280,16 @@ CANONICAL_MODULES: List[Dict[str, Any]] = [
             {"id": "homework_templates", "label": "Homework Templates", "to": "/homework/templates"},
             {"id": "homework_reports", "label": "Daily Register Report", "to": "/homework/reports"},
         ],
+    },
+    {
+        "id": "eduboard",
+        "label": "EduBoard Classroom",
+        "category": "learning",
+        "default_path": "/eduboard",
+        "icon": "Presentation",
+        "required_permission": "eduboard:view",
+        "sysadmin_only": False,
+        "sub_items": [],
     },
     {
         "id": "courses",
@@ -312,6 +369,26 @@ CANONICAL_MODULES: List[Dict[str, Any]] = [
         "sub_items": [],
     },
     {
+        "id": "install",
+        "label": "Install App (PWA)",
+        "category": "tools",
+        "default_path": "/install",
+        "icon": "Download",
+        "required_permission": None,
+        "sysadmin_only": False,
+        "sub_items": [],
+    },
+    {
+        "id": "video_studio",
+        "label": "Video Studio",
+        "category": "tools",
+        "default_path": "/video-studio",
+        "icon": "Film",
+        "required_permission": None,
+        "sysadmin_only": False,
+        "sub_items": [],
+    },
+    {
         "id": "users",
         "label": "Users & Roles",
         "category": "admin",
@@ -365,6 +442,7 @@ CANONICAL_MODULES: List[Dict[str, Any]] = [
             {"id": "housekeeping_restore", "label": "Restore & Drill", "to": "/housekeeping/restore"},
             {"id": "housekeeping_maintenance", "label": "Maintenance & Vacuum", "to": "/housekeeping/maintenance"},
             {"id": "housekeeping_schedules", "label": "Schedules & CLI", "to": "/housekeeping/schedules"},
+            {"id": "housekeeping_edu_wizard", "label": "Encrypted .edu v3 Restore", "to": "/backup-restore"},
         ],
     },
     {

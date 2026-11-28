@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-24
+#  * @updated     2026-11-29
 #  *
 #  * @description Central v1 API router registering all domain endpoint routers.
 #  */
@@ -55,6 +55,7 @@ from app.api.v1.endpoints import (
     homework,
     report_intelligence,
     housekeeping,
+    backup as backup_endpoint,
     help as help_endpoint,
     eduboard,
     license as license_endpoint,
@@ -133,6 +134,7 @@ api_router.include_router(governance.router, prefix="/governance", tags=["govern
 api_router.include_router(homework.router, prefix="/homework", tags=["homework"])
 api_router.include_router(planning.router, prefix="/planning", tags=["planning"])
 api_router.include_router(housekeeping.router, prefix="/housekeeping", tags=["housekeeping"])
+api_router.include_router(backup_endpoint.router, prefix="/backup", tags=["backup"])
 api_router.include_router(help_endpoint.router, prefix="/help", tags=["help"])
 api_router.include_router(eduboard.router, prefix="/eduboard", tags=["eduboard"])
 api_router.include_router(license_endpoint.router, prefix="/license", tags=["license"])

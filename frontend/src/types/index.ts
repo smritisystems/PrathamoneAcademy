@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
  * @description Master TypeScript declarations and interfaces for models, API responses, filters, and state.
  */
@@ -5357,7 +5357,7 @@ export interface ConcessionReportResponse {
 export interface HousekeepingBackupItem {
   filename: string
   source: 'backups' | 'legacy_data'
-  format: 'edu_zip' | 'custom_dump' | 'plain_sql'
+  format: 'edu_v3' | 'edu_legacy' | 'edu_zip' | 'custom_dump' | 'plain_sql'
   size_bytes: number
   size_human: string
   created_at: string
@@ -5894,6 +5894,18 @@ export interface HelpSystemInfoResponse {
     build_number: string
     release_channel: string
     deployment_type: string
+  }
+  version_parity?: {
+    status: string
+    frontend_version?: string | null
+    frontend_build?: string | null
+    backend_version: string
+    backend_build?: string | null
+    db_alembic_version?: string | null
+    expected_alembic_head: string
+    schema_aligned: boolean
+    app_aligned: boolean
+    warnings: string[]
   }
 }
 

@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-11
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description Service layer for PrathamOne EduOS Help & About Centre: seeding, unified search, contextual routing, support ticketing, CMS governance, product/company info, and restricted system health telemetry.
 #  */
@@ -1454,9 +1454,31 @@ async def update_product_about_metadata(
     return await get_product_and_version_info(db, institution_id)
 
 
+def _resolve_expected_alembic_head() -> str:
+    """Resolve the authoritative Alembic head revision bundled with backend code."""
+    try:
+        from pathlib import Path
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        backend_root = Path(__file__).resolve().parents[2]
+        alembic_ini = backend_root / "alembic.ini"
+        if alembic_ini.is_file():
+            cfg = Config(str(alembic_ini))
+            cfg.set_main_option("script_location", str(backend_root / "alembic"))
+            heads = ScriptDirectory.from_config(cfg).get_heads()
+            if heads:
+                return heads[0]
+    except Exception:
+        pass
+    return "063_default_india_network"
+
+
 async def get_system_information(
     db: AsyncSession,
     institution_id: Optional[int] = None,
+    frontend_version: Optional[str] = None,
+    frontend_build: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Restricted Admin-only system telemetry.
@@ -1464,10 +1486,17 @@ async def get_system_information(
     """
     db_status = "Connected"
     latency_ms: Optional[float] = None
+    db_alembic_version: Optional[str] = None
     try:
         t0 = time.perf_counter()
         await db.execute(text("SELECT 1"))
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        try:
+            db_alembic_version = (
+                await db.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))
+            ).scalar_one_or_none()
+        except Exception:
+            db_alembic_version = None
     except Exception:
         db_status = "Unavailable"
 
@@ -1504,6 +1533,21 @@ async def get_system_information(
 
     product_data = await get_product_and_version_info(db, institution_id)
     vinfo = product_data["version_info"]
+    expected_head = _resolve_expected_alembic_head()
+    backend_version = settings.VERSION
+    fe_ver = (frontend_version or "").strip() or None
+    fe_build = (frontend_build or "").strip() or None
+    schema_aligned = bool(db_alembic_version and db_alembic_version == expected_head)
+    app_aligned = bool(not fe_ver or fe_ver == backend_version)
+    parity_warnings: List[str] = []
+    if db_status == "Connected" and db_alembic_version and not schema_aligned:
+        parity_warnings.append(
+            f"Database schema ({db_alembic_version}) does not match expected backend migration head ({expected_head})."
+        )
+    if fe_ver and not app_aligned:
+        parity_warnings.append(
+            f"Frontend bundle (v{fe_ver}) differs from running backend API (v{backend_version}). Hard-refresh browser or run full upgrade."
+        )
 
     whatsapp_enabled = _bool_val("communication", "whatsapp_enabled", True)
     whatsapp_provider = settings_map.get(("communication", "whatsapp_provider")) or "WhatsApp Web / Cloud Adapter"
@@ -1563,6 +1607,18 @@ async def get_system_information(
             "build_number": vinfo["build_number"],
             "release_channel": vinfo["release_channel"],
             "deployment_type": vinfo["deployment_type"],
+        },
+        "version_parity": {
+            "status": "Aligned" if (schema_aligned and app_aligned and db_status == "Connected") else "Conflict Detected",
+            "frontend_version": fe_ver,
+            "frontend_build": fe_build,
+            "backend_version": backend_version,
+            "backend_build": settings.BUILD_NUMBER,
+            "db_alembic_version": db_alembic_version,
+            "expected_alembic_head": expected_head,
+            "schema_aligned": schema_aligned,
+            "app_aligned": app_aligned,
+            "warnings": parity_warnings,
         },
     }
 

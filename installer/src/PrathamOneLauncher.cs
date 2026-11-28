@@ -40,8 +40,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Smritisys & AITDL Networks")]
 [assembly: AssemblyProduct("PrathamOne EduOS")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 PrathamOne EduOS")]
-[assembly: AssemblyVersion("1.194.2.0")]
-[assembly: AssemblyFileVersion("1.194.2.0")]
+[assembly: AssemblyVersion("1.194.3.0")]
+[assembly: AssemblyFileVersion("1.194.3.0")]
 
 namespace PrathamOne
 {
@@ -227,15 +227,18 @@ namespace PrathamOne
     public class MainWindow : Form
     {
         // Core Controls
+        private static readonly Color SplashCanvasColor = Color.FromArgb(29, 43, 57); // #1D2B39 matching SplashScreenwiseDesktop.mp4
         private WebView2 webView;
         private Panel splashPanel;
         private Panel centerContainer;
+        private WebView2 splashVideoView;
         private PictureBox splashLogoBox;
         private Label lblSplashTitle;
         private Label lblSplashSubtitle;
         private ProgressBar splashProgressBar;
         private Label lblSplashStatus;
         private Label lblSplashFooter;
+        private bool hasSplashVideo = false;
 
         // System Tray Integration
         private NotifyIcon trayIcon;
@@ -349,7 +352,7 @@ namespace PrathamOne
             this.WindowState = FormWindowState.Maximized;
             this.StartPosition = FormStartPosition.CenterScreen;
             this.MinimumSize = new Size(1024, 680);
-            this.BackColor = Color.FromArgb(15, 23, 42); // Sleek Slate-900
+            this.BackColor = SplashCanvasColor; // Matches SplashScreenwiseDesktop.mp4 (#1D2B39)
 
             // Load application icon
             try
@@ -372,104 +375,120 @@ namespace PrathamOne
 
         private void InitializeSplashUI()
         {
+            string splashMp4Path = Path.Combine(appDir, @"assets\SplashScreenwiseDesktop.mp4");
+            hasSplashVideo = File.Exists(splashMp4Path);
+
             splashPanel = new Panel();
             splashPanel.Dock = DockStyle.Fill;
-            splashPanel.BackColor = Color.FromArgb(0, 27, 68); // Brand Navy (#001B44)
+            splashPanel.BackColor = SplashCanvasColor;
 
             centerContainer = new Panel();
-            centerContainer.Size = new Size(540, 440);
-            centerContainer.BackColor = Color.Transparent;
+            centerContainer.Size = new Size(680, 456);
+            centerContainer.BackColor = SplashCanvasColor;
 
-            // Animated Splash / Logo Box (matches 640x360 Splash.gif 16:9 aspect ratio)
+            // 16:9 Splash Canvas (matches 1280x720 SplashScreenwiseDesktop.mp4)
             splashLogoBox = new PictureBox();
-            splashLogoBox.Size = new Size(480, 270);
+            splashLogoBox.Size = new Size(640, 360);
             splashLogoBox.Location = new Point((centerContainer.Width - splashLogoBox.Width) / 2, 10);
             splashLogoBox.SizeMode = PictureBoxSizeMode.Zoom;
-            splashLogoBox.BackColor = Color.FromArgb(254, 254, 255);
+            splashLogoBox.BackColor = SplashCanvasColor;
 
-            try
+            if (hasSplashVideo)
             {
-                string[] logoCandidates = new string[]
+                splashVideoView = new WebView2();
+                splashVideoView.Size = new Size(640, 360);
+                splashVideoView.Location = new Point((centerContainer.Width - splashVideoView.Width) / 2, 10);
+                splashVideoView.DefaultBackgroundColor = SplashCanvasColor;
+                splashVideoView.Visible = false;
+            }
+            else
+            {
+                try
                 {
-                    Path.Combine(appDir, @"assets\Splash.gif"),
-                    Path.Combine(appDir, @"assets\widelogo.png"),
-                    Path.Combine(appDir, @"assets\prathamone_emblem.png"),
-                    Path.Combine(appDir, @"assets\app_icon.ico")
-                };
-
-                foreach (string candidate in logoCandidates)
-                {
-                    if (File.Exists(candidate))
+                    string[] logoCandidates = new string[]
                     {
-                        if (candidate.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
+                        Path.Combine(appDir, @"assets\widelogo.png"),
+                        Path.Combine(appDir, @"assets\prathamone_emblem.png"),
+                        Path.Combine(appDir, @"assets\app_icon.ico")
+                    };
+
+                    foreach (string candidate in logoCandidates)
+                    {
+                        if (File.Exists(candidate))
                         {
-                            splashLogoBox.Size = new Size(100, 100);
-                            splashLogoBox.Location = new Point((centerContainer.Width - splashLogoBox.Width) / 2, 20);
-                            splashLogoBox.BackColor = Color.Transparent;
-                            using (Icon ico = new Icon(candidate, new Size(96, 96)))
+                            if (candidate.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
                             {
-                                splashLogoBox.Image = ico.ToBitmap();
+                                splashLogoBox.Size = new Size(100, 100);
+                                splashLogoBox.Location = new Point((centerContainer.Width - splashLogoBox.Width) / 2, 110);
+                                using (Icon ico = new Icon(candidate, new Size(96, 96)))
+                                {
+                                    splashLogoBox.Image = ico.ToBitmap();
+                                }
                             }
+                            else
+                            {
+                                splashLogoBox.Image = Image.FromFile(candidate);
+                            }
+                            break;
                         }
-                        else if (candidate.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
-                        {
-                            splashLogoBox.Image = Image.FromFile(candidate);
-                        }
-                        else
-                        {
-                            splashLogoBox.BackColor = Color.Transparent;
-                            splashLogoBox.Image = Image.FromFile(candidate);
-                        }
-                        break;
                     }
                 }
+                catch { }
             }
-            catch { }
 
-            // App Title Label
+            // Fallback Title / Subtitle Labels (hidden when MP4 hero logo is active)
             lblSplashTitle = new Label();
             lblSplashTitle.Text = "PrathamONE EduOS";
             lblSplashTitle.Font = new Font("Segoe UI", 18F, FontStyle.Bold);
             lblSplashTitle.ForeColor = Color.White;
+            lblSplashTitle.BackColor = SplashCanvasColor;
             lblSplashTitle.TextAlign = ContentAlignment.MiddleCenter;
-            lblSplashTitle.Size = new Size(540, 34);
+            lblSplashTitle.Size = new Size(680, 34);
             lblSplashTitle.Location = new Point(0, 290);
+            lblSplashTitle.Visible = !hasSplashVideo;
 
-            // Subtitle Label
             lblSplashSubtitle = new Label();
             lblSplashSubtitle.Text = "Simply Powerful  •  Coaching Institute Edition";
             lblSplashSubtitle.Font = new Font("Segoe UI", 10F, FontStyle.Regular);
-            lblSplashSubtitle.ForeColor = Color.FromArgb(203, 213, 225); // Slate-300
+            lblSplashSubtitle.ForeColor = Color.FromArgb(203, 213, 225);
+            lblSplashSubtitle.BackColor = SplashCanvasColor;
             lblSplashSubtitle.TextAlign = ContentAlignment.MiddleCenter;
-            lblSplashSubtitle.Size = new Size(540, 24);
+            lblSplashSubtitle.Size = new Size(680, 24);
             lblSplashSubtitle.Location = new Point(0, 326);
+            lblSplashSubtitle.Visible = !hasSplashVideo;
 
             // Marquee Progress Bar
             splashProgressBar = new ProgressBar();
             splashProgressBar.Style = ProgressBarStyle.Marquee;
             splashProgressBar.MarqueeAnimationSpeed = 25;
             splashProgressBar.Size = new Size(360, 6);
-            splashProgressBar.Location = new Point((centerContainer.Width - splashProgressBar.Width) / 2, 362);
+            splashProgressBar.Location = new Point((centerContainer.Width - splashProgressBar.Width) / 2, 384);
 
             // Status Label
             lblSplashStatus = new Label();
-            lblSplashStatus.Text = "Starting embedded database and local services...";
-            lblSplashStatus.Font = new Font("Segoe UI", 9F, FontStyle.Regular);
-            lblSplashStatus.ForeColor = Color.FromArgb(148, 163, 184); // Slate-400
+            lblSplashStatus.Text = "Starting PrathamOne Data Vault and local services...";
+            lblSplashStatus.Font = new Font("Segoe UI", 9.5F, FontStyle.Regular);
+            lblSplashStatus.ForeColor = Color.FromArgb(186, 200, 216);
+            lblSplashStatus.BackColor = SplashCanvasColor;
             lblSplashStatus.TextAlign = ContentAlignment.MiddleCenter;
-            lblSplashStatus.Size = new Size(540, 22);
-            lblSplashStatus.Location = new Point(0, 376);
+            lblSplashStatus.Size = new Size(680, 22);
+            lblSplashStatus.Location = new Point(0, 398);
 
             // Footer Label
             lblSplashFooter = new Label();
-            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.194.2";
+            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.194.3";
             lblSplashFooter.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular);
-            lblSplashFooter.ForeColor = Color.FromArgb(148, 163, 184);
+            lblSplashFooter.ForeColor = Color.FromArgb(130, 150, 172);
+            lblSplashFooter.BackColor = SplashCanvasColor;
             lblSplashFooter.TextAlign = ContentAlignment.MiddleCenter;
-            lblSplashFooter.Size = new Size(540, 20);
-            lblSplashFooter.Location = new Point(0, 410);
+            lblSplashFooter.Size = new Size(680, 20);
+            lblSplashFooter.Location = new Point(0, 426);
 
             centerContainer.Controls.Add(splashLogoBox);
+            if (splashVideoView != null)
+            {
+                centerContainer.Controls.Add(splashVideoView);
+            }
             centerContainer.Controls.Add(lblSplashTitle);
             centerContainer.Controls.Add(lblSplashSubtitle);
             centerContainer.Controls.Add(splashProgressBar);
@@ -496,6 +515,7 @@ namespace PrathamOne
         {
             webView = new WebView2();
             webView.Dock = DockStyle.Fill;
+            webView.DefaultBackgroundColor = SplashCanvasColor;
             webView.Visible = false;
             this.Controls.Add(webView);
         }
@@ -554,6 +574,7 @@ namespace PrathamOne
                     {
                         CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
                         sharedWebViewEnv = env;
+                        await InitializeSplashVideoAsync(env);
                         LogInfo("[WEBVIEW] Environment created. Ensuring CoreWebView2Async (attempt " + wvAttempt + ")...");
                         await webView.EnsureCoreWebView2Async(env);
                         break;
@@ -603,6 +624,76 @@ namespace PrathamOne
                 {
                     PromptWebView2Installation();
                 }
+            }
+        }
+
+        private async Task InitializeSplashVideoAsync(CoreWebView2Environment env)
+        {
+            if (!hasSplashVideo || splashVideoView == null || env == null) return;
+            try
+            {
+                await splashVideoView.EnsureCoreWebView2Async(env);
+                if (splashVideoView == null || splashVideoView.CoreWebView2 == null) return;
+
+                CoreWebView2Settings splashSettings = splashVideoView.CoreWebView2.Settings;
+                splashSettings.AreDevToolsEnabled = false;
+                splashSettings.AreDefaultContextMenusEnabled = false;
+                splashSettings.IsBuiltInErrorPageEnabled = false;
+                splashSettings.IsStatusBarEnabled = false;
+                splashSettings.IsZoomControlEnabled = false;
+
+                string assetsDir = Path.Combine(appDir, "assets");
+                splashVideoView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    "splash.prathamone.local",
+                    assetsDir,
+                    CoreWebView2HostResourceAccessKind.Allow
+                );
+
+                splashVideoView.NavigationCompleted += (s, args) =>
+                {
+                    if (args.IsSuccess && splashVideoView != null && splashPanel != null && splashPanel.Visible)
+                    {
+                        splashVideoView.Visible = true;
+                        splashVideoView.BringToFront();
+                    }
+                };
+
+                string splashHtmlPath = Path.Combine(assetsDir, "splash.html");
+                if (File.Exists(splashHtmlPath))
+                {
+                    splashVideoView.CoreWebView2.Navigate("https://splash.prathamone.local/splash.html");
+                }
+                else
+                {
+                    splashVideoView.CoreWebView2.NavigateToString(
+                        "<html><body style='margin:0;padding:0;width:100vw;height:100vh;overflow:hidden;background:#1D2B39;display:flex;align-items:center;justify-content:center;'>" +
+                        "<video src='https://splash.prathamone.local/SplashScreenwiseDesktop.mp4' autoplay loop muted playsinline style='width:100%;height:100%;object-fit:contain;background:#1D2B39;display:block;'></video>" +
+                        "</body></html>"
+                    );
+                }
+                LogInfo("[SPLASH] SplashScreenwiseDesktop.mp4 video player initialized (#1D2B39).");
+            }
+            catch (Exception ex)
+            {
+                LogInfo("[SPLASH VIDEO FALLBACK] " + ex.Message);
+            }
+        }
+
+        private void DisposeSplashVideo()
+        {
+            if (splashVideoView != null)
+            {
+                try
+                {
+                    splashVideoView.Visible = false;
+                    if (centerContainer != null)
+                    {
+                        centerContainer.Controls.Remove(splashVideoView);
+                    }
+                    splashVideoView.Dispose();
+                }
+                catch { }
+                splashVideoView = null;
             }
         }
 
@@ -775,6 +866,7 @@ namespace PrathamOne
                 initialNavRetries = 0;
                 // Once React SPA loads, hide the splash screen and reveal the native WebView2
                 splashPanel.Visible = false;
+                DisposeSplashVideo();
                 webView.Visible = true;
                 webView.BringToFront();
                 this.Text = "PrathamOne EduOS";
@@ -829,14 +921,18 @@ namespace PrathamOne
                     psi.EnvironmentVariables["PRATHAM_ENV_FILE"] = Path.Combine(dataRoot, ".env");
                     psi.EnvironmentVariables["HOUSEKEEPING_BACKUPS_DIR"] = Path.Combine(dataRoot, "backups");
                     psi.EnvironmentVariables["HOUSEKEEPING_LEGACY_BACKUPS_DIR"] = Path.Combine(dataRoot, "data", "backups");
-                    string pgsqlBinDir = Path.Combine(appDir, @"pgsql\bin");
-                    if (Directory.Exists(pgsqlBinDir))
+                    string dsBinDir = Path.Combine(appDir, @"runtime\datastore\bin");
+                    if (!Directory.Exists(dsBinDir))
                     {
-                        psi.EnvironmentVariables["HOUSEKEEPING_PG_BIN_DIR"] = pgsqlBinDir;
+                        dsBinDir = Path.Combine(appDir, @"pgsql\bin");
+                    }
+                    if (Directory.Exists(dsBinDir))
+                    {
+                        psi.EnvironmentVariables["HOUSEKEEPING_PG_BIN_DIR"] = dsBinDir;
                         string curPath = psi.EnvironmentVariables.ContainsKey("PATH") ? psi.EnvironmentVariables["PATH"] : (Environment.GetEnvironmentVariable("PATH") ?? "");
-                        if (curPath.IndexOf(pgsqlBinDir, StringComparison.OrdinalIgnoreCase) < 0)
+                        if (curPath.IndexOf(dsBinDir, StringComparison.OrdinalIgnoreCase) < 0)
                         {
-                            psi.EnvironmentVariables["PATH"] = string.IsNullOrEmpty(curPath) ? pgsqlBinDir : (pgsqlBinDir + ";" + curPath);
+                            psi.EnvironmentVariables["PATH"] = string.IsNullOrEmpty(curPath) ? dsBinDir : (dsBinDir + ";" + curPath);
                         }
                     }
                     if (!string.IsNullOrEmpty(desktopToken))
@@ -919,7 +1015,7 @@ namespace PrathamOne
                         int sec = (int)sw.Elapsed.TotalSeconds;
                         this.Invoke(new Action(() =>
                         {
-                            lblSplashStatus.Text = "Verifying database and local services... (" + sec + "s)";
+                            lblSplashStatus.Text = "Verifying PrathamOne Data Vault and services... (" + sec + "s)";
                         }));
                     }
                 }
@@ -1136,19 +1232,23 @@ namespace PrathamOne
             }
             catch { }
 
-            // 3. Gracefully stop PostgreSQL cluster
+            // 3. Gracefully stop PrathamOne Data Vault cluster
             try
             {
-                string pgCtl = Path.Combine(appDir, @"pgsql\bin\pg_ctl.exe");
+                string dsCtl = Path.Combine(appDir, @"runtime\datastore\bin\pg_ctl.exe");
+                if (!File.Exists(dsCtl))
+                {
+                    dsCtl = Path.Combine(appDir, @"pgsql\bin\pg_ctl.exe");
+                }
                 string appDataDir = Path.Combine(appDir, "data");
                 string userDataDir = Path.Combine(dataRoot, "data");
                 string dataDir = File.Exists(Path.Combine(userDataDir, "PG_VERSION"))
                     ? userDataDir
                     : appDataDir;
-                if (File.Exists(pgCtl) && Directory.Exists(dataDir))
+                if (File.Exists(dsCtl) && Directory.Exists(dataDir))
                 {
                     ProcessStartInfo psi = new ProcessStartInfo();
-                    psi.FileName = pgCtl;
+                    psi.FileName = dsCtl;
                     psi.Arguments = "stop -D \"" + dataDir + "\" -m fast";
                     psi.CreateNoWindow = true;
                     psi.UseShellExecute = false;

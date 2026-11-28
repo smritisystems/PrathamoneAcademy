@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-10
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
  * @description Canonical Module Registry (SSOT) defining all application workspaces, icons, routes, and permissions.
  */
@@ -476,6 +476,7 @@ export const CANONICAL_MODULE_REGISTRY: ModuleDefinition[] = [
       { id: 'housekeeping_restore', label: 'Restore & Drill', to: '/housekeeping/restore' },
       { id: 'housekeeping_maintenance', label: 'Maintenance & Vacuum', to: '/housekeeping/maintenance' },
       { id: 'housekeeping_schedules', label: 'Schedules & CLI', to: '/housekeeping/schedules' },
+      { id: 'housekeeping_edu_wizard', label: 'Encrypted .edu v3 Restore', to: '/backup-restore' },
     ],
   },
   {

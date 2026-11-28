@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
  * @description Centralized API client functions mapping all backend endpoints for academic, fees, and students.
  */
@@ -3322,7 +3322,8 @@ export const helpApi = {
   updateProductInfo: (payload: Record<string, string | null | undefined>) =>
     apiClient.put<HelpProductAndVersionResponse>('/help/product-info', payload),
 
-  getSystemInfo: () => apiClient.get<HelpSystemInfoResponse>('/help/system-info'),
+  getSystemInfo: (params?: { frontend_version?: string; frontend_build?: string }) =>
+    apiClient.get<HelpSystemInfoResponse>('/help/system-info', { params }),
 
   getSupportRequests: (params?: { status?: string; request_type?: string }) =>
     apiClient.get<{ items: SupportRequestItem[]; total: number }>('/help/support-requests', { params }),
@@ -4109,6 +4110,54 @@ export const financeApi = {
     apiClient.post<ForecastResponse>('/finance/forecasts/simulate', payload, {
       params: { institution_id },
     }),
+}
+
+export interface EduBackupInspectResponse {
+  is_v3: boolean
+  legacy_format: boolean
+  format_version: string
+  app_version?: string | null
+  alembic_head?: string | null
+  created_at?: string | null
+  database?: string | null
+  label?: string | null
+  license_hint?: string | null
+  email_hint?: string | null
+  available_slots: string[]
+  auto_unlock_available: boolean
+  hmac_verified: boolean
+  can_restore: boolean
+  version_status: 'equal' | 'upgrade_required' | 'migrate_forward'
+  requires_alembic_upgrade: boolean
+  backup_version: string
+  running_version: string
+  message: string
+  filename?: string
+  source?: string
+  size_bytes?: number
+}
+
+export const backupApi = {
+  list: (refresh = false) => apiClient.get<{ backups: any[] }>('/backup/list', { params: { refresh } }),
+  create: (payload: { label?: string; backup_format?: 'edu' | 'edu_v3'; notes?: string }, institution_id = 1) =>
+    apiClient.post('/backup/create', { backup_format: 'edu', ...payload }, { params: { institution_id } }),
+  inspect: (formData: FormData) =>
+    apiClient.post<EduBackupInspectResponse>('/backup/inspect', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+  requestEmailOtp: (email: string) =>
+    apiClient.post<{ ok: boolean; challenge_id: string; message?: string }>('/backup/email-otp/request', { email }),
+  verifyEmailOtp: (payload: { challenge_id: string; code: string; email?: string }) =>
+    apiClient.post<{ ok: boolean; registered_email: string; email_unlock_token: string; message?: string }>(
+      '/backup/email-otp/verify',
+      payload,
+    ),
+  restore: (formData: FormData) =>
+    apiClient.post('/backup/restore', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+  downloadUrl: (filename: string, source = 'backups') =>
+    `/api/v1/backup/${encodeURIComponent(filename)}/download?source=${encodeURIComponent(source)}`,
 }
 
 export type { EduBoardPageItem }

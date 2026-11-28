@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-15
-#  * @updated     2026-11-27
+#  * @updated     2026-11-29
 #  *
 #  * @description Generates multi-resolution .ico, wizard banner, and small logo bitmaps from canonical vector SVG artwork
 #  */
@@ -51,7 +51,7 @@ def generate_installer_assets():
         crest_light_path = crest_path
 
     hero_img_path = brand_2511_dir / "Image.jpg"
-    splash_gif_path = brand_2511_dir / "Splash.gif"
+    splash_mp4_path = root_dir / "frontend" / "public" / "artwork" / "VIDEOS" / "SplashScreenwiseDesktop.mp4"
 
     if not widelogo_light_path.exists() or not crest_path.exists():
         print(f"[ARTWORK WARNING] Canonical SVGs missing in {brand_2511_dir} / {csm_artwork_dir}")
@@ -81,8 +81,47 @@ def generate_installer_assets():
         shutil.copy2(brand_2511_dir / "batch_g46.png", assets_dir / "prathamone_emblem.png")
     if (brand_2511_dir / "batch_g44.png").is_file():
         shutil.copy2(brand_2511_dir / "batch_g44.png", assets_dir / "widelogo.png")
-    if splash_gif_path.is_file():
-        shutil.copy2(splash_gif_path, assets_dir / "Splash.gif")
+    legacy_splash_gif = assets_dir / "Splash.gif"
+    if legacy_splash_gif.exists():
+        legacy_splash_gif.unlink()
+    if splash_mp4_path.is_file():
+        shutil.copy2(splash_mp4_path, assets_dir / "SplashScreenwiseDesktop.mp4")
+    splash_html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #1D2B39;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  video {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #1D2B39;
+    display: block;
+    border: none;
+    outline: none;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <video src="https://splash.prathamone.local/SplashScreenwiseDesktop.mp4" autoplay loop muted playsinline disablePictureInPicture></video>
+</body>
+</html>
+"""
+    (assets_dir / "splash.html").write_text(splash_html, encoding="utf-8")
     if hero_img_path.is_file():
         shutil.copy2(hero_img_path, assets_dir / "Image.jpg")
 

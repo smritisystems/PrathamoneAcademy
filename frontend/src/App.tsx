@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-27
+ * @updated     2026-11-29
  *
  * @description Root React application component defining client-side routing, route guards, and suspense fallbacks.
  */
@@ -58,6 +58,7 @@ const TeacherPayrollPage = lazyWithRetry(() => import('./pages/TeacherPayroll'),
 const SysAdminWorkspacePage = lazyWithRetry(() => import('./pages/SysAdminWorkspace'), 'SysAdminWorkspace')
 const LicenseActivationPage = lazyWithRetry(() => import('./pages/LicenseActivation'), 'LicenseActivation')
 const HousekeepingPage = lazyWithRetry(() => import('./pages/Housekeeping'), 'Housekeeping')
+const BackupRestorePage = lazyWithRetry(() => import('./pages/BackupRestore'), 'BackupRestore')
 const SettingsPage = lazyWithRetry(() => import('./pages/Settings'), 'Settings')
 const CommunicationPage = lazyWithRetry(() => import('./pages/Communication'), 'Communication')
 const ReleasesPage = lazyWithRetry(() => import('./pages/Releases'), 'Releases')
@@ -235,6 +236,7 @@ export default function App() {
           <Route element={<RoleOutlet roles={['admin']} />}>
             <Route path="housekeeping" element={<Suspense fallback={<PageLoader />}><HousekeepingPage /></Suspense>} />
             <Route path="housekeeping/:tab" element={<Suspense fallback={<PageLoader />}><HousekeepingPage /></Suspense>} />
+            <Route path="backup-restore" element={<Suspense fallback={<PageLoader />}><BackupRestorePage /></Suspense>} />
           </Route>
 
           {/* Institution Administrator & Principal Governance Routes */}

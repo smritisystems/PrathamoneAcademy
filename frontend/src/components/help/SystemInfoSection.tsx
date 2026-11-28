@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-11
- * @updated     2026-11-16
+ * @updated     2026-11-29
  *
  * @description Administrator-only System Information view presenting health, database connectivity, module status, integrations, backup posture, and sanitized update/deployment status.
  */
@@ -30,12 +30,14 @@ import {
   ShieldAlert,
 } from 'lucide-react'
 import { helpApi } from '../../api/endpoints'
+import { useBranding } from '../../config/branding'
 import { useAuthStore } from '../../store/authStore'
 import type { HelpSystemInfoResponse } from '../../types'
 import { StructuredMarkdownContent } from './HelpArticleView'
 import { isHelpAdminRole } from './helpNavigation'
 
 export default function SystemInfoSection() {
+  const branding = useBranding()
   const { user } = useAuthStore()
   const isAdmin = isHelpAdminRole(user?.role)
 
@@ -48,7 +50,10 @@ export default function SystemInfoSection() {
     setLoading(true)
     setErrorMsg(null)
     try {
-      const res = await helpApi.getSystemInfo()
+      const res = await helpApi.getSystemInfo({
+        frontend_version: branding.version,
+        frontend_build: branding.buildNumber,
+      })
       setInfo(res.data)
     } catch (err: any) {
       setErrorMsg(err?.response?.data?.detail || 'Unable to load system information.')
@@ -170,6 +175,63 @@ export default function SystemInfoSection() {
               </div>
             </div>
           </div>
+
+          {info.version_parity && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Version &amp; Database Schema Parity (Frontend · Backend · Alembic DB)
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Confirms the web UI bundle, API binary, and PostgreSQL Alembic migration revision match without conflict.
+                  </p>
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                    info.version_parity.status === 'Aligned'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-rose-50 text-rose-700'
+                  }`}
+                >
+                  {info.version_parity.status}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-100">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Frontend UI Version</div>
+                  <div className="font-mono font-bold text-slate-900 mt-0.5">
+                    v{info.version_parity.frontend_version || branding.version}
+                  </div>
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-100">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Backend API Version</div>
+                  <div className="font-mono font-bold text-slate-900 mt-0.5">
+                    v{info.version_parity.backend_version}
+                  </div>
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-100">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Live DB Schema (alembic_version)</div>
+                  <div className="font-mono font-bold text-slate-900 mt-0.5 truncate" title={info.version_parity.db_alembic_version || ''}>
+                    {info.version_parity.db_alembic_version || 'Unavailable'}
+                  </div>
+                </div>
+                <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-100">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Expected Alembic Head</div>
+                  <div className="font-mono font-bold text-slate-900 mt-0.5 truncate" title={info.version_parity.expected_alembic_head}>
+                    {info.version_parity.expected_alembic_head}
+                  </div>
+                </div>
+              </div>
+              {info.version_parity.warnings.length > 0 && (
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                  {info.version_parity.warnings.map((w, idx) => (
+                    <div key={idx}>{w}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Integration Status & Module Availability */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

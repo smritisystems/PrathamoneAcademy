@@ -11,7 +11,7 @@
  *
  * @version     1.2.0
  * @created     2026-11-04
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
  * @description Collapsible full-width application footer displaying tenant branch, current route, product edition, live system metrics, and parent organization branding.
  */
@@ -22,7 +22,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Building2, X, ChevronDown, ChevronUp, ChevronRight, MessageSquare, Presentation, Bell } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
 import { institutionsApi } from '../api/endpoints'
-import { APP_CONFIG, BRANDING_CONFIG } from '../config/appConfig'
+import { APP_CONFIG, BRANDING_CONFIG, useLiveVersionDisplay } from '../config/appConfig'
 import { findModuleByPath } from '../config/modules'
 import OrganizationBranding from './OrganizationBranding'
 import LicenseDetailsModal from './LicenseDetailsModal'
@@ -440,6 +440,7 @@ export default function Footer() {
   const { user, selectedInstitutionId, token } = useAuthStore()
   const { activeDrawer, toggleDrawer } = useBottomBarDrawerStore()
   const isOnline = useLiveConnectionStatus()
+  const liveVersionDisplay = useLiveVersionDisplay()
   const [showAboutModal, setShowAboutModal] = useState(false)
   const [showLicenseModal, setShowLicenseModal] = useState(false)
   const isNoticesActive = location.pathname.startsWith('/communication/notices') || location.pathname === '/notices'
@@ -516,10 +517,10 @@ export default function Footer() {
     <footer
       role="contentinfo"
       aria-label="Application Footer"
-      className={`shrink-0 z-20 bg-white border-t border-slate-200/90 px-2.5 sm:px-3 md:px-5 print:hidden transition-all duration-200 select-none pb-[max(0.25rem,env(safe-area-inset-bottom))] ${
+      className={`shrink-0 z-20 bg-white border-t border-slate-200/90 px-3 sm:px-4 md:px-5 print:hidden transition-all duration-200 select-none pb-[max(0.5rem,env(safe-area-inset-bottom))] ${
         isCollapsed
-          ? 'py-1.5 sm:py-1 text-[10px] sm:text-[10.5px]'
-          : 'py-2 sm:py-1.5 text-[10.5px] sm:text-[11px] leading-tight text-slate-600'
+          ? 'py-2 text-[10px] sm:text-[10.5px] leading-normal'
+          : 'py-2 text-[10.5px] sm:text-[11px] leading-normal text-slate-600'
       }`}
     >
       {isCollapsed ? (
@@ -530,7 +531,7 @@ export default function Footer() {
         >
           {/* Tenant summary and grouped product/system context */}
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 text-slate-500 font-medium">
-            <span className="hidden sm:inline font-semibold text-slate-800 tracking-tight shrink-0">{tenantName}</span>
+            <span className="hidden sm:inline font-semibold text-slate-800 tracking-normal leading-normal shrink-0">{tenantName}</span>
             <span className="hidden sm:inline text-slate-300 select-none">·</span>
             <div
               data-testid="footer-product-system-group"
@@ -577,7 +578,7 @@ export default function Footer() {
               </span>
               <span className="hidden md:inline text-slate-300 select-none">·</span>
               <span className="hidden md:inline font-mono text-[10px] text-slate-700 shrink-0">
-                {APP_CONFIG.versionDisplay}
+                {liveVersionDisplay}
               </span>
             </div>
           </div>
@@ -612,8 +613,8 @@ export default function Footer() {
           {/* Row 1: Tenant context and grouped product/system information */}
           <div className="flex flex-col gap-y-1 w-full min-w-0">
             {/* Tenant and branch identity remains distinct from software branding */}
-            <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap min-w-0">
-              <span className="font-semibold text-slate-900 tracking-tight">{tenantName}</span>
+            <div className="flex items-center gap-x-2 gap-y-1 flex-wrap min-w-0 py-0.5">
+              <span className="font-semibold text-slate-900 tracking-normal leading-normal">{tenantName}</span>
               <span className="text-slate-300 select-none">·</span>
               <span className="text-slate-500 font-mono text-[10px]" title="Tenant Code">
                 [{tenantCode}]
@@ -673,7 +674,7 @@ export default function Footer() {
                   className="font-semibold text-slate-800 hover:text-primary-600 hover:underline font-mono text-[10px] transition-colors"
                   title="System Version & Release Management"
                 >
-                  {APP_CONFIG.versionDisplay}
+                  {liveVersionDisplay}
                 </Link>
               </div>
 

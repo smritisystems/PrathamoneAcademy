@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-11
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description Backend integration & governance test suite for the Housekeeping module (RBAC, backups, checksum verification, GFS pruning, restore guards, VACUUM, reconciliation, settings sync, and navigation registry).
 #  */
@@ -243,9 +243,10 @@ async def test_housekeeping_overview_and_policy_persistence(client, auth_headers
     monkeypatch.setenv("HOUSEKEEPING_BACKUPS_DIR", str(backups_dir))
     monkeypatch.setenv("HOUSEKEEPING_LEGACY_BACKUPS_DIR", str(legacy_dir))
 
-    # Create one dummy valid-header plain SQL file
-    sample_sql = backups_dir / "prashant_academy_test_20261111_010000.sql"
-    sample_sql.write_text("-- PostgreSQL database dump\nCREATE TABLE demo_tbl (id int);\n", encoding="utf-8")
+    # Create one dummy valid .edu archive
+    sample_sql = backups_dir / "prashant_academy_test_20261111_010000.edu"
+    with zipfile.ZipFile(sample_sql, "w") as zf:
+        zf.writestr("database.sql", "-- PostgreSQL database dump\nCREATE TABLE demo_tbl (id int);\n")
 
     ov_res = await client.get("/api/v1/housekeeping/overview", headers=auth_headers)
     assert ov_res.status_code == 200
@@ -290,26 +291,38 @@ async def test_housekeeping_backup_verify_download_upload_and_gfs_prune(client, 
     monkeypatch.setenv("HOUSEKEEPING_LEGACY_BACKUPS_DIR", str(legacy_dir))
 
     # Legacy file must never be deleted by pruning
-    legacy_file = legacy_dir / "legacy_pre_migration.sql"
-    legacy_file.write_text("-- PostgreSQL database dump\nCREATE TABLE legacy_t (id int);\n", encoding="utf-8")
+    legacy_file = legacy_dir / "legacy_pre_migration.edu"
+    with zipfile.ZipFile(legacy_file, "w") as zf:
+        zf.writestr("database.sql", "-- PostgreSQL database dump\nCREATE TABLE legacy_t (id int);\n")
 
     # Path traversal & invalid filename guards (URL + JSON payload)
-    bad_url_verify = await client.post("/api/v1/housekeeping/backups/..%2Fsecret.sql/verify", headers=auth_headers)
+    bad_url_verify = await client.post("/api/v1/housekeeping/backups/..%2Fsecret.edu/verify", headers=auth_headers)
     assert bad_url_verify.status_code in (400, 404, 405)
     bad_ext_verify = await client.post("/api/v1/housekeeping/backups/secret.txt/verify", headers=auth_headers)
     assert bad_ext_verify.status_code == 400
     bad_body_drill = await client.post(
         "/api/v1/housekeeping/restore/drill",
-        json={"filename": "../../etc/passwd.sql", "source": "backups"},
+        json={"filename": "../../etc/passwd.edu", "source": "backups"},
         headers=auth_headers,
     )
     assert bad_body_drill.status_code == 400
 
-    # Upload a plain SQL backup
-    sql_payload = b"-- PostgreSQL database dump\nCREATE TABLE uploaded_tbl (id int);\n"
+    # Raw .sql upload must be rejected cleanly
+    raw_up = await client.post(
+        "/api/v1/housekeeping/backups/upload",
+        files={"file": ("uploaded_snapshot.sql", b"-- PostgreSQL database dump\n", "application/octet-stream")},
+        headers=auth_headers,
+    )
+    assert raw_up.status_code == 400
+
+    # Upload a legacy .edu package (Admin-only read compatibility)
+    leg_buf = io.BytesIO()
+    with zipfile.ZipFile(leg_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("database.sql", "-- PostgreSQL database dump\nCREATE TABLE uploaded_tbl (id int);\n")
+    edu_upload_bytes = leg_buf.getvalue()
     up_res = await client.post(
         "/api/v1/housekeeping/backups/upload",
-        files={"file": ("uploaded_snapshot.sql", sql_payload, "application/octet-stream")},
+        files={"file": ("uploaded_snapshot.edu", edu_upload_bytes, "application/octet-stream")},
         headers=auth_headers,
     )
     assert up_res.status_code == 201
@@ -331,20 +344,19 @@ async def test_housekeeping_backup_verify_download_upload_and_gfs_prune(client, 
         headers=auth_headers,
     )
     assert dl_res.status_code == 200
-    assert dl_res.content == sql_payload
+    assert dl_res.content == edu_upload_bytes
 
     # Create 4 timestamped snapshots + 1 recent pre_restore guard snapshot
     now = time.time()
     for idx in range(1, 5):
-        p = backups_dir / f"snap_2026110{idx}.sql"
-        p.write_text("-- PostgreSQL database dump\nCREATE TABLE s (id int);\n", encoding="utf-8")
+        p = backups_dir / f"snap_2026110{idx}.edu"
+        p.write_bytes(edu_upload_bytes)
         # Separate timestamps by distinct years/months older than current month
         mtime = now - (idx * 60 * 60 * 24 * 45)
         os.utime(p, (mtime, mtime))
 
     guard = backups_dir / "POeduOS_20261111_120000.edu"
-    with zipfile.ZipFile(guard, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("database.sql", "-- PostgreSQL database dump\nCREATE TABLE g (id int);\n")
+    guard.write_bytes(edu_upload_bytes)
     Path(str(guard) + ".meta.json").write_text(json.dumps({"label": "pre_restore"}), encoding="utf-8")
 
     # Reject corrupted / non-zip .edu upload cleanly
@@ -404,8 +416,8 @@ async def test_housekeeping_gfs_retention_uses_unique_day_week_and_month_slots(
     anchor = datetime(2026, 11, 14, 12, tzinfo=timezone.utc)
     snapshot_days = [0, 0, 1, 7, 14, 40, 75, 120]
     for index, days_ago in enumerate(snapshot_days):
-        snapshot = backups_dir / f"retention_{index}.sql"
-        snapshot.write_text("-- PostgreSQL database dump\nCREATE TABLE retained (id int);\n", encoding="utf-8")
+        snapshot = backups_dir / f"retention_{index}.edu"
+        snapshot.write_bytes(b"POEDU\x03\x00\x00MOCK")
         timestamp = (anchor - timedelta(days=days_ago)).timestamp()
         os.utime(snapshot, (timestamp, timestamp))
 
@@ -417,7 +429,7 @@ async def test_housekeeping_gfs_retention_uses_unique_day_week_and_month_slots(
     assert prune_res.status_code == 200
     kept_days = {
         round((anchor.timestamp() - (backups_dir / name).stat().st_mtime) / 86400)
-        for name in (snapshot.name for snapshot in backups_dir.glob("*.sql"))
+        for name in (snapshot.name for snapshot in backups_dir.glob("*.edu"))
     }
     assert kept_days == {0, 1, 7, 14}
 
@@ -430,8 +442,8 @@ def test_housekeeping_backup_catalog_is_globally_sorted_and_detects_file_drift(m
     monkeypatch.setenv("HOUSEKEEPING_BACKUPS_DIR", str(backups_dir))
     monkeypatch.setenv("HOUSEKEEPING_LEGACY_BACKUPS_DIR", str(legacy_dir))
 
-    older = backups_dir / "older.sql"
-    latest = legacy_dir / "latest.sql"
+    older = backups_dir / "older.edu"
+    latest = legacy_dir / "latest.edu"
     older.write_text("older", encoding="utf-8")
     latest.write_text("latest", encoding="utf-8")
 
@@ -451,13 +463,13 @@ def test_housekeeping_backup_catalog_is_globally_sorted_and_detects_file_drift(m
         Path(f"{path}.sha256").write_text(f"{'a' * 64}  {path.name}\n", encoding="utf-8")
 
     catalog = HousekeepingService.list_backups()
-    assert [item["filename"] for item in catalog] == ["latest.sql", "older.sql"]
+    assert [item["filename"] for item in catalog] == ["latest.edu", "older.edu"]
     assert catalog[0]["verified"] is True
 
     latest.write_text("latest modified", encoding="utf-8")
     HousekeepingService.invalidate_backups_cache()
     modified_catalog = HousekeepingService.list_backups()
-    assert modified_catalog[0]["filename"] == "latest.sql"
+    assert modified_catalog[0]["filename"] == "latest.edu"
     assert modified_catalog[0]["verified"] is False
 
 
@@ -478,6 +490,19 @@ async def test_housekeeping_restore_drill_uses_unique_database_and_cleans_up_on_
     async def verify_backup(cls, filename, source, user=None):
         return {"verified": True, "detail": "verified"}
 
+    from app.services.edu_backup_crypto import encrypt_edu_v3
+    from app.core.config import settings
+
+    snap_file = tmp_path / "snapshot.edu"
+    snap_file.write_bytes(
+        encrypt_edu_v3(
+            b"PGDMP_TEST",
+            app_version=settings.VERSION,
+            alembic_head="063_default_india_network",
+            tenant_uuid="inst-1",
+        )
+    )
+
     monkeypatch.setattr(
         HousekeepingService,
         "verify_backup",
@@ -486,11 +511,11 @@ async def test_housekeeping_restore_drill_uses_unique_database_and_cleans_up_on_
     monkeypatch.setattr(
         HousekeepingService,
         "resolve_safe_path",
-        classmethod(lambda cls, filename, source: tmp_path / filename),
+        classmethod(lambda cls, filename, source: snap_file),
     )
     observed = {}
 
-    async def fail_restore(cls, pg_config, target_db, backup_path):
+    async def fail_restore(cls, pg_config, target_db, dump_bytes, payload_format="custom_dump"):
         observed["restore_db"] = target_db
         raise RuntimeError("mocked restore failure")
 
@@ -501,7 +526,7 @@ async def test_housekeeping_restore_drill_uses_unique_database_and_cleans_up_on_
     monkeypatch.setattr(HousekeepingService, "_drop_pg_database", classmethod(record_cleanup))
 
     with pytest.raises(RuntimeError, match="mocked restore failure"):
-        await HousekeepingService.run_restore_drill("snapshot.sql", "backups", admin_user)
+        await HousekeepingService.run_restore_drill("snapshot.edu", "backups", admin_user)
 
     assert observed["restore_db"].startswith("prashant_academy_test_")
     assert observed["restore_db"] != pg["dbname"]
@@ -532,36 +557,34 @@ async def test_housekeeping_create_backup_real_pg_dump(client, auth_headers, mon
     assert res.status_code == 201, res.text
     data = res.json()
     assert data["filename"].startswith("POeduOS_") and data["filename"].endswith(".edu")
-    assert data["format"] == "edu_zip"
+    assert data["format"] == "edu_v3"
     assert data["verified"] is True
     assert data["size_bytes"] > 0
     assert data["toc_entries"] > 0
     edu_file = backups_dir / data["filename"]
     assert edu_file.exists()
-    assert (backups_dir / f"{data['filename']}.sha256").exists()
+    assert not (backups_dir / f"{data['filename']}.sha256").exists()
+    assert not (backups_dir / f"{data['filename']}.meta.json").exists()
+    assert list(backups_dir.glob("*.dump")) == []
+    assert list(backups_dir.glob("*.sql")) == []
+    assert list(backups_dir.glob("*.zip")) == []
     assert (mirror_dir / data["filename"]).exists()
-    assert zipfile.is_zipfile(edu_file)
-    with zipfile.ZipFile(edu_file, "r") as zf:
-        names = set(zf.namelist())
-        assert {"database.dump", "checksum.sha256", "manifest.json"}.issubset(names)
-        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-        assert manifest["product"] == "PrathamOne EduOS"
-        assert manifest["label"] == "pytest_edu"
+    assert not (mirror_dir / f"{data['filename']}.sha256").exists()
+    assert edu_file.read_bytes().startswith(b"POEDU\x03\x00\x00")
+    assert zipfile.is_zipfile(edu_file) is False
 
     # Re-verify + download generated .edu package
     ver_edu = await client.post(f"/api/v1/housekeeping/backups/{data['filename']}/verify", headers=auth_headers)
     assert ver_edu.status_code == 200
     assert ver_edu.json()["verified"] is True
 
-    # Also test edu_sql high-compression format
+    # Raw formats prohibited (HTTP 400)
     res_sql = await client.post(
         "/api/v1/housekeeping/backups",
         json={"label": "pytest_edu_sql", "backup_format": "edu_sql"},
         headers=auth_headers,
     )
-    assert res_sql.status_code == 201, res_sql.text
-    assert res_sql.json()["filename"].endswith(".edu")
-    assert res_sql.json()["verified"] is True
+    assert res_sql.status_code == 400
 
 
 @pytest.mark.asyncio
@@ -573,8 +596,9 @@ async def test_housekeeping_restore_guards_and_drill_mocked(client, auth_headers
     monkeypatch.setenv("HOUSEKEEPING_BACKUPS_DIR", str(backups_dir))
     monkeypatch.setenv("HOUSEKEEPING_LEGACY_BACKUPS_DIR", str(legacy_dir))
 
-    snap = backups_dir / "valid_restore_candidate.sql"
-    snap.write_text("-- PostgreSQL database dump\nCREATE TABLE demo_tbl (id int);\n", encoding="utf-8")
+    snap = backups_dir / "valid_restore_candidate.edu"
+    with zipfile.ZipFile(snap, "w") as zf:
+        zf.writestr("database.sql", "-- PostgreSQL database dump\nCREATE TABLE demo_tbl (id int);\n")
 
     # Wrong phrase -> 400
     bad_phrase = await client.post(
@@ -887,15 +911,15 @@ async def test_housekeeping_create_backup_resilient_to_history_permission_denied
     monkeypatch.setattr(housekeeping_service_module, "resolve_backups_dir", lambda: backups_dir)
     monkeypatch.setattr(housekeeping_service_module, "resolve_legacy_backups_dir", lambda: tmp_path / "legacy_perm_test")
 
-    # Mock _run_subprocess so pg_dump generates a fake SQL dump
-    async def mock_subprocess(cmd, env_extra=None, timeout=300):
-        for arg in cmd:
-            if str(arg).endswith(".sql") or str(arg).endswith(".dump"):
-                out_path = Path(arg)
-                out_path.write_text("CREATE TABLE test (id INT);", encoding="utf-8")
-        return 0, "mock stdout", ""
+    # Mock _run_pg_pipe so pg_dump generates synthetic custom dump bytes in RAM
+    async def mock_pg_pipe(cmd, stdin_bytes=None, env_extra=None, timeout=300):
+        if cmd and "pg_dump" in cmd[0]:
+            return 0, b"PGDMP_MOCK_CUSTOM_DUMP_BYTES", b""
+        if cmd and "pg_restore" in cmd[0]:
+            return 0, b"1; 1234 TABLE public test postgres\n", b""
+        return 0, b"", b""
 
-    monkeypatch.setattr(housekeeping_service_module, "_run_subprocess", mock_subprocess)
+    monkeypatch.setattr(housekeeping_service_module, "_run_pg_pipe", mock_pg_pipe)
 
     # Force permission denied on primary housekeeping_history.jsonl
     hist_file = backups_dir / "housekeeping_history.jsonl"
@@ -928,15 +952,15 @@ async def test_housekeeping_create_backup_resilient_to_history_permission_denied
         user=admin_user,
         label="perm_test",
         notes="Testing resilience against read-only history file",
-        backup_format="plain_sql",
+        backup_format="edu",
         institution_id=test_institution.id,
     )
 
     assert result["verified"] is True
-    assert result["filename"].endswith(".sql")
+    assert result["filename"].endswith(".edu")
     assert Path(backups_dir / result["filename"]).exists()
-    assert Path(backups_dir / f"{result['filename']}.sha256").exists()
-    assert Path(backups_dir / f"{result['filename']}.meta.json").exists()
+    assert not Path(backups_dir / f"{result['filename']}.sha256").exists()
+    assert not Path(backups_dir / f"{result['filename']}.meta.json").exists()
 
 
 def test_safe_write_text_resilience(tmp_path):
@@ -1114,6 +1138,11 @@ def test_housekeeping_resolves_bundled_pg_binaries_and_data_root_paths(monkeypat
     monkeypatch.setenv("PATH", "")
 
     assert housekeeping_service_module._resolve_pg_binary("pg_dump") == str(bundled_dump)
+    modern_bin = app_root / "runtime" / "datastore" / "bin"
+    modern_bin.mkdir(parents=True, exist_ok=True)
+    modern_dump = modern_bin / exe_name
+    modern_dump.write_bytes(b"modern_stub")
+    assert housekeeping_service_module._resolve_pg_binary("pg_dump") == str(modern_dump)
     assert housekeeping_service_module.resolve_backups_dir() == data_root / "backups"
     assert housekeeping_service_module.resolve_legacy_backups_dir() == data_root / "data" / "backups"
 

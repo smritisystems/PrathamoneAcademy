@@ -27,8 +27,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("Smritisys & AITDL Networks")]
 [assembly: AssemblyProduct("PrathamOne EduOS")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 PrathamOne EduOS")]
-[assembly: AssemblyVersion("1.194.2.0")]
-[assembly: AssemblyFileVersion("1.194.2.0")]
+[assembly: AssemblyVersion("1.194.3.0")]
+[assembly: AssemblyFileVersion("1.194.3.0")]
 
 namespace PrathamOne
 {
@@ -58,8 +58,12 @@ namespace PrathamOne
                     }
                 }
 
-                // Stop PostgreSQL cleanly (supports both Program Files -> LocalAppData and custom data root)
-                string pgCtl = Path.Combine(appDir, @"pgsql\bin\pg_ctl.exe");
+                // Stop PrathamOne Data Vault cleanly (supports runtime/datastore and legacy pgsql during upgrades)
+                string pgCtl = Path.Combine(appDir, @"runtime\datastore\bin\pg_ctl.exe");
+                if (!File.Exists(pgCtl))
+                {
+                    pgCtl = Path.Combine(appDir, @"pgsql\bin\pg_ctl.exe");
+                }
                 string localDataDir = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "PrathamOneEduOS",

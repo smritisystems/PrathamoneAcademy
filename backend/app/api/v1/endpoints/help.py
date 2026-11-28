@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-11
-#  * @updated     2026-11-16
+#  * @updated     2026-11-29
 #  *
 #  * @description REST API endpoints for the customer-facing Help & About Centre, contextual guides, unified search, support ticketing, CMS governance, and restricted system info.
 #  */
@@ -323,10 +323,17 @@ async def update_product_info(
 
 @router.get("/system-info")
 async def get_system_info(
+    frontend_version: Optional[str] = Query(default=None, max_length=40),
+    frontend_build: Optional[str] = Query(default=None, max_length=120),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_role(*HELP_ADMIN_ROLES)),
 ):
-    return await help_service.get_system_information(db, current_user.institution_id)
+    return await help_service.get_system_information(
+        db,
+        current_user.institution_id,
+        frontend_version=frontend_version,
+        frontend_build=frontend_build,
+    )
 
 
 # ─── Customer Support Ticketing ───────────────────────────────────────────────

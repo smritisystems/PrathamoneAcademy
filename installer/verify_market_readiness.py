@@ -12,7 +12,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-26
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description Dual-target release readiness verifier validating both --target hosted (API latency, zero 423 leaks, frontend build) and --target desktop (compiled .exe POST->GET parity, port 5433 DB isolation, Authenticode signatures) from unified VERSION.
 #  */
@@ -187,9 +187,11 @@ def verify_desktop(skip_compiled_runtime: bool = False) -> list[str]:
         return failures
 
     backend_exe = RELEASE_PAYLOAD / "backend" / "prathamone_backend.exe"
-    pgsql_bin = RELEASE_PAYLOAD / "pgsql" / "bin"
-    if not backend_exe.is_file() or not (pgsql_bin / "psql.exe").is_file():
-        failures.append("Compiled backend or staged pgsql missing for live port-5433 POST->GET test")
+    datastore_bin = RELEASE_PAYLOAD / "runtime" / "datastore" / "bin"
+    if not (datastore_bin / "psql.exe").is_file():
+        datastore_bin = RELEASE_PAYLOAD / "pgsql" / "bin"
+    if not backend_exe.is_file() or not (datastore_bin / "psql.exe").is_file():
+        failures.append("Compiled backend or staged runtime datastore missing for live port-5433 POST->GET test")
         return failures
 
     data_root = Path(tempfile.mkdtemp(prefix="pratham_market_5433_"))
@@ -351,7 +353,7 @@ def verify_desktop(skip_compiled_runtime: bool = False) -> list[str]:
 
         psql_out = subprocess.check_output(
             [
-                str(pgsql_bin / "psql.exe"),
+                str(datastore_bin / "psql.exe"),
                 "-h", "127.0.0.1", "-p", str(isolated_pg_port), "-U", "postgres", "-d", "prashant_academy",
                 "-tAc", f"SELECT first_name || ':' || last_name FROM students WHERE id = {stu_id};",
             ],
@@ -369,7 +371,36 @@ def verify_desktop(skip_compiled_runtime: bool = False) -> list[str]:
         )
         if st_bk != 201 or not bk_data or not bk_data.get("verified") or int(bk_data.get("toc_entries", 0)) <= 0:
             raise RuntimeError(f"Compiled desktop housekeeping backup check failed: status={st_bk}, body={bk_data}")
-        print(f"  [PASS] DESKTOP-PGDUMP-BACKUP: Verified {bk_data['filename']} ({bk_data['toc_entries']} TOC entries) created & verified via bundled pgsql/bin")
+
+        # Gate: Assert generated .edu v3 envelope, non-zip, pg_restore rejection, and zero raw .dump/.sql/.zip files
+        import zipfile
+        bk_path = data_root / "backups" / bk_data["filename"]
+        if not bk_path.is_file():
+            raise RuntimeError(f"Generated backup file missing on disk: {bk_path}")
+        hdr = bk_path.read_bytes()[:8]
+        if not hdr.startswith(b"POEDU\x03"):
+            raise RuntimeError(f"Generated backup does not start with POEDU\\x03 magic header: {hdr!r}")
+        if zipfile.is_zipfile(bk_path):
+            raise RuntimeError(f"Generated .edu v3 backup was unexpectedly accepted by zipfile.is_zipfile: {bk_path}")
+        pg_restore_res = subprocess.run(
+            [str(datastore_bin / "pg_restore.exe"), "--list", str(bk_path)],
+            capture_output=True,
+            text=True,
+        )
+        if pg_restore_res.returncode == 0:
+            raise RuntimeError(f"External pg_restore --list unexpectedly succeeded on encrypted .edu v3 file: {bk_path}")
+        leaked_raw = [
+            p.name
+            for p in (data_root / "backups").iterdir()
+            if p.is_file() and (
+                p.suffix.lower() in (".dump", ".sql", ".zip")
+                or p.name.lower().endswith(".sha256")
+                or p.name.lower().endswith(".meta.json")
+            )
+        ]
+        if leaked_raw:
+            raise RuntimeError(f"Prohibited unencrypted or sidecar backup files detected in backups directory: {leaked_raw}")
+        print(f"  [PASS] DESKTOP-EDU-V3-POLICY: Verified {bk_data['filename']} starts with POEDU\\x03, rejected by ZipFile/pg_restore, and 0 raw/sidecar files exist")
 
         for rbac_path in (
             "/api/v1/planning/activities?start=2026-11-01&end=2026-12-12&institution_id=1",
@@ -397,7 +428,7 @@ def verify_desktop(skip_compiled_runtime: bool = False) -> list[str]:
         out_log.close()
         err_log.close()
         subprocess.run(
-            [str(pgsql_bin / "pg_ctl.exe"), "-D", str(data_root / "data"), "stop", "-m", "immediate"],
+            [str(datastore_bin / "pg_ctl.exe"), "-D", str(data_root / "data"), "stop", "-m", "immediate"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

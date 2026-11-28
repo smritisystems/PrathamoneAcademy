@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-11
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description Protected REST API endpoints for the Housekeeping Module: DB backups, verification, retention pruning, sandbox restore drills, guarded production restore, vacuum maintenance, and backup schedules.
 #  */
@@ -27,6 +27,7 @@ from app.core.database import get_db
 from app.core.deps import check_institution_access, is_sysadmin, require_role, require_sysadmin
 from app.models.user import User
 from app.services.financial_governance_service import FinancialFilter, FinancialGovernanceService
+from app.services.edu_backup_crypto import EduBackupUnlockError, EduBackupVersionConflictError
 from app.services.housekeeping_service import HousekeepingService, read_history_events
 
 logger = logging.getLogger(__name__)
@@ -178,8 +179,11 @@ async def create_database_backup(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(_require_housekeeping_view_or_backup_access),
 ):
-    if payload.backup_format not in ("edu", "edu_sql", "custom", "plain_sql"):
-        raise HTTPException(status_code=400, detail="backup_format must be 'edu', 'edu_sql', 'custom', or 'plain_sql'")
+    if payload.backup_format not in ("edu", "edu_v3"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only encrypted .edu v3 backups ('edu') are supported; raw .dump, .sql, and unencrypted .zip exports are prohibited.",
+        )
     inst_id = _resolve_housekeeping_inst_id(institution_id, current_user)
     try:
         policy = await HousekeepingService.get_housekeeping_policy(db, inst_id)
@@ -247,6 +251,7 @@ async def download_database_backup(
 @router.post("/backups/upload", status_code=status.HTTP_201_CREATED)
 async def upload_database_backup(
     file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(_require_housekeeping_access),
 ):
     chunks = []
@@ -264,7 +269,7 @@ async def upload_database_backup(
         chunks.append(chunk)
     raw = b"".join(chunks)
     try:
-        return await HousekeepingService.save_uploaded_backup(file.filename or "upload.dump", raw, user=current_user)
+        return await HousekeepingService.save_uploaded_backup(file.filename or "upload.edu", raw, user=current_user, db=db)
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
     except ValueError as e:
@@ -314,6 +319,10 @@ async def execute_live_database_restore(
             confirmation_phrase=payload.confirmation_phrase,
             reason=payload.reason,
         )
+    except EduBackupVersionConflictError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except EduBackupUnlockError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e))
     except ValueError as e:
