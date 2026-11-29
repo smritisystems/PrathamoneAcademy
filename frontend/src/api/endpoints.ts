@@ -74,6 +74,7 @@ import type {
   HousekeepingCreateBackupResponse, HousekeepingVerifyResponse, HousekeepingPruneResponse,
   HousekeepingDrillResponse, HousekeepingRestoreResponse, HousekeepingVacuumResponse,
   HousekeepingReconciliationResult, HousekeepingHistoryEvent,
+  HousekeepingIntegrityReport, HousekeepingIntegrityRepairResponse,
   HousekeepingStorageTelemetry, HousekeepingCleanOrphansResponse,
   HousekeepingLogCleanupPreview, HousekeepingLogCleanupExecuteResponse,
   HousekeepingAlertsSummary, HousekeepingAlertNotifyResponse,
@@ -2179,6 +2180,16 @@ export const housekeepingApi = {
     apiClient.post<HousekeepingReconciliationResult>('/housekeeping/maintenance/reconcile', null, {
       params,
     }),
+
+  getIntegrity: (params?: { frontend_version?: string; frontend_build?: string }) =>
+    apiClient.get<HousekeepingIntegrityReport>('/housekeeping/integrity', { params }),
+
+  repairIntegrity: (mode: 'migrate' | 'rebuild_indexes' | 'rebuild_masters' | 'cleanup_locks', institutionId?: number) =>
+    apiClient.post<HousekeepingIntegrityRepairResponse>(
+      '/housekeeping/integrity/repair',
+      { mode },
+      { params: institutionId ? { institution_id: institutionId } : undefined }
+    ),
 
   getPolicy: (institutionId?: number) =>
     apiClient.get<HousekeepingPolicy>('/housekeeping/policy', {

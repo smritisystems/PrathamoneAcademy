@@ -283,13 +283,17 @@ _ALEMBIC_HEAD = _resolve_alembic_head()
 
 async def _get_live_alembic_version() -> str | None:
     try:
+        import asyncio
         from sqlalchemy import text
         from app.core.database import AsyncSessionLocal
 
-        async with AsyncSessionLocal() as session:
-            return (
-                await session.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))
-            ).scalar_one_or_none()
+        async def _query() -> str | None:
+            async with AsyncSessionLocal() as session:
+                return (
+                    await session.execute(text("SELECT version_num FROM alembic_version LIMIT 1"))
+                ).scalar_one_or_none()
+
+        return await asyncio.wait_for(_query(), timeout=0.6)
     except Exception:
         return None
 

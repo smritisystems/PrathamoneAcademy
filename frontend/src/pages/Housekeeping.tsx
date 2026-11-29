@@ -50,6 +50,7 @@ import {
   RotateCcw,
   Save,
   Server,
+  ShieldAlert,
   ShieldCheck,
   Terminal,
   Trash2,
@@ -59,6 +60,7 @@ import {
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { housekeepingApi } from '../api/endpoints'
+import { useBranding } from '../config/branding'
 import { EditModeBar, LockedButton, ContextualHelpButton, ElementHelpTip } from '../components/common'
 import { useEditModeStore } from '../store/editModeStore'
 import { useAuthStore } from '../store/authStore'
@@ -72,6 +74,8 @@ import type {
   HousekeepingCreateBackupResponse,
   HousekeepingDrillResponse,
   HousekeepingHistoryEvent,
+  HousekeepingIntegrityReport,
+  HousekeepingIntegrityRepairResponse,
   HousekeepingLogCleanupExecuteResponse,
   HousekeepingLogCleanupPreview,
   HousekeepingOverview,
@@ -83,7 +87,7 @@ import type {
   HousekeepingVerifyResponse,
 } from '../types'
 
-type HousekeepingTab = 'overview' | 'backups' | 'restore' | 'maintenance' | 'schedules'
+type HousekeepingTab = 'overview' | 'backups' | 'restore' | 'maintenance' | 'schedules' | 'integrity'
 
 const TAB_CONFIG: Array<{
   id: HousekeepingTab
@@ -96,6 +100,7 @@ const TAB_CONFIG: Array<{
   { id: 'restore', label: 'Restore & Drill', path: '/housekeeping/restore', icon: RotateCcw },
   { id: 'maintenance', label: 'Maintenance & Integrity', path: '/housekeeping/maintenance', icon: Wrench },
   { id: 'schedules', label: 'Schedules & CLI', path: '/housekeeping/schedules', icon: Calendar },
+  { id: 'integrity', label: 'System Integrity & Recovery', path: '/housekeeping/integrity', icon: ShieldAlert },
 ]
 
 const RESTORE_CONFIRMATION_PHRASE = 'RESTORE PRASHANT_ACADEMY'
@@ -106,6 +111,7 @@ function resolveTab(routeTab?: string, queryTab?: string | null): HousekeepingTa
   if (candidate === 'restore') return 'restore'
   if (candidate === 'maintenance') return 'maintenance'
   if (candidate === 'schedules') return 'schedules'
+  if (candidate === 'integrity') return 'integrity'
   return 'overview'
 }
 
@@ -136,6 +142,7 @@ export default function Housekeeping() {
   )
 
   const { user } = useAuthStore()
+  const branding = useBranding()
   const isEditMode = useEditModeStore((s) => !!s.scopes['system:housekeeping'])
   const isHousekeepingRole = ['superadmin', 'super_admin', 'sysadmin', 'admin'].includes(
     (user?.role || '').toLowerCase()
@@ -224,6 +231,13 @@ export default function Housekeeping() {
 
   // Multi-Destination Backup & Cloud Sync state
   const [destinations, setDestinations] = useState<BackupDestination[]>([])
+
+  // System Integrity & Recovery state
+  const [integrityReport, setIntegrityReport] = useState<HousekeepingIntegrityReport | null>(null)
+  const [loadingIntegrity, setLoadingIntegrity] = useState(false)
+  const [runningRepairMode, setRunningRepairMode] = useState<string | null>(null)
+  const [lastRepairResult, setLastRepairResult] = useState<HousekeepingIntegrityRepairResponse | null>(null)
+  const [showIntegrityTechnical, setShowIntegrityTechnical] = useState(false)
   const [destinationModalOpen, setDestinationModalOpen] = useState(false)
   const [destForm, setDestForm] = useState<Partial<BackupDestination>>({
     name: 'Secondary Storage Drive',
@@ -284,9 +298,58 @@ export default function Housekeeping() {
     }
   }, [])
 
+  const loadIntegrityReport = useCallback(async (silent = false) => {
+    if (!silent) setLoadingIntegrity(true)
+    try {
+      const res = await housekeepingApi.getIntegrity({
+        frontend_version: branding.version,
+        frontend_build: branding.buildNumber,
+      })
+      setIntegrityReport(res.data)
+    } catch (err: any) {
+      if (!silent) {
+        toast.error(getApiError(err, 'Failed to run System Integrity diagnostics'))
+      }
+    } finally {
+      if (!silent) setLoadingIntegrity(false)
+    }
+  }, [branding.version, branding.buildNumber])
+
   useEffect(() => {
     loadWorkspaceData()
   }, [loadWorkspaceData])
+
+  useEffect(() => {
+    if (activeTab === 'integrity') {
+      loadIntegrityReport()
+    }
+  }, [activeTab, loadIntegrityReport])
+
+  const handleRunIntegrityRepair = async (
+    mode: 'migrate' | 'rebuild_indexes' | 'rebuild_masters' | 'cleanup_locks'
+  ) => {
+    if (!isEditMode || !canManage) {
+      toast.error('Activate Edit Mode in the Housekeeping bar before executing recovery actions.')
+      return
+    }
+    setRunningRepairMode(mode)
+    try {
+      const res = await housekeepingApi.repairIntegrity(mode)
+      setLastRepairResult(res.data)
+      if (res.data.diagnostics) {
+        setIntegrityReport(res.data.diagnostics)
+      }
+      const snapName = res.data.pre_repair_backup?.captured
+        ? ` · Pre-repair snapshot: ${res.data.pre_repair_backup.filename}`
+        : ''
+      toast.success(`Recovery action '${mode}' completed${snapName}`)
+      loadWorkspaceData(true)
+    } catch (err: any) {
+      toast.error(getApiError(err, `Integrity repair '${mode}' failed`))
+    } finally {
+      setRunningRepairMode(null)
+    }
+  }
 
   const selectedArchive = useMemo(() => {
     if (!selectedArchiveKey) return backups[0] || null
@@ -2573,6 +2636,283 @@ export default function Housekeeping() {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* ─── TAB 6: SYSTEM INTEGRITY & RECOVERY ─────────────────────────────── */}
+      {activeTab === 'integrity' && (
+        <div className="space-y-6">
+          {/* Status Summary Banner */}
+          <div
+            className={`rounded-2xl border p-5 shadow-2xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 ${
+              integrityReport?.status === 'critical'
+                ? 'bg-rose-50/70 border-rose-200 text-rose-950'
+                : integrityReport?.status === 'warning'
+                ? 'bg-amber-50/70 border-amber-200 text-amber-950'
+                : 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+            }`}
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-5 h-5 shrink-0" />
+                <h2 className="text-base font-bold">System Integrity &amp; Recovery Diagnostics</h2>
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-white/80 border border-current/15 font-mono">
+                  {integrityReport?.recommendation || (loadingIntegrity ? 'SCANNING' : 'READY')}
+                </span>
+              </div>
+              <p className="text-xs opacity-90">
+                {integrityReport?.reason ||
+                  'Audits application build parity, Data Vault core health, schema alignment, storage locks, ledger parity, and .edu v3 snapshots.'}
+              </p>
+              {integrityReport && (
+                <div className="text-[11px] font-mono opacity-80">
+                  Checked {formatDateTime(integrityReport.checked_at)} · Free volume storage:{' '}
+                  {integrityReport.free_disk_mb.toLocaleString()} MB
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => loadIntegrityReport()}
+                disabled={loadingIntegrity}
+                className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingIntegrity ? 'animate-spin' : ''}`} />
+                <span>{loadingIntegrity ? 'Scanning...' : 'Re-Run Diagnostics'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/housekeeping/restore')}
+                className="px-3.5 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Open .edu v3 Restore</span>
+              </button>
+            </div>
+          </div>
+
+          {lastRepairResult && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 text-xs text-emerald-950 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">
+                    Recovery Complete: <span className="font-mono">{lastRepairResult.mode}</span>
+                  </div>
+                  <div className="text-[11px] text-emerald-800 mt-0.5">
+                    {lastRepairResult.pre_repair_backup?.captured
+                      ? `Pre-repair encrypted .edu v3 snapshot saved: ${lastRepairResult.pre_repair_backup.filename}`
+                      : lastRepairResult.pre_repair_backup?.reason || 'Completed safely.'}
+                  </div>
+                </div>
+              </div>
+              <span className="font-mono text-[11px] text-emerald-700">
+                {formatDateTime(lastRepairResult.repaired_at)}
+              </span>
+            </div>
+          )}
+
+          {/* Layer-by-Layer Version & Health Matrix */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Layer-by-Layer Version &amp; Health Matrix</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Live parity inspection across Web Bundle, Backend Core, PrathamOne Data Vault, Schema Revision, Masters, Locks, and Ledgers.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+              {(integrityReport?.layers || []).map((layer) => {
+                const badgeCls =
+                  layer.status === 'critical'
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : layer.status === 'warning'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : layer.status === 'info'
+                    ? 'bg-slate-100 text-slate-600 border-slate-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                return (
+                  <div key={layer.id} className="border border-slate-200 rounded-xl p-3.5 bg-slate-50/40 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-800">{layer.label}</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${badgeCls}`}>
+                        {layer.status}
+                      </span>
+                    </div>
+                    <div className="text-xs font-mono font-semibold text-slate-900 truncate" title={layer.version}>
+                      {layer.version || '—'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">{layer.detail || '—'}</div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Detected Conflicts & Recommendations */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                Detected Conflicts &amp; Guided Recovery ({integrityReport?.conflicts?.length || 0})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowIntegrityTechnical((v) => !v)}
+                className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline"
+              >
+                {showIntegrityTechnical ? 'Hide Technical Details' : 'Show Technical Details'}
+              </button>
+            </div>
+            {!integrityReport || integrityReport.conflicts.length === 0 ? (
+              <div className="border border-emerald-200 bg-emerald-50/60 rounded-xl p-4 text-xs text-emerald-900 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>No conflicts detected across application, schema, vault locks, or ledger parity layers.</span>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {integrityReport.conflicts.map((conflict) => {
+                  const isRepairable = ['migrate', 'rebuild_indexes', 'rebuild_masters', 'cleanup_locks'].includes(
+                    conflict.recommended_mode
+                  )
+                  return (
+                    <div
+                      key={conflict.code}
+                      className="border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                              conflict.severity === 'critical'
+                                ? 'bg-rose-50 text-rose-700'
+                                : conflict.severity === 'warning'
+                                ? 'bg-amber-50 text-amber-700'
+                                : 'bg-sky-50 text-sky-700'
+                            }`}
+                          >
+                            {conflict.severity.toUpperCase()}
+                          </span>
+                          <span className="text-xs font-bold text-slate-900">{conflict.title}</span>
+                        </div>
+                        <p className="text-xs text-slate-600">{conflict.summary}</p>
+                        {showIntegrityTechnical && (
+                          <div className="text-[11px] font-mono text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5">
+                            [{conflict.code}] {conflict.technical_detail}
+                          </div>
+                        )}
+                      </div>
+                      <div className="shrink-0">
+                        {isRepairable ? (
+                          <LockedButton
+                            isEditMode={isEditMode}
+                            isAuthorized={canManage}
+                            disabled={!!runningRepairMode}
+                            onClick={() =>
+                              handleRunIntegrityRepair(
+                                conflict.recommended_mode as
+                                  | 'migrate'
+                                  | 'rebuild_indexes'
+                                  | 'rebuild_masters'
+                                  | 'cleanup_locks'
+                              )
+                            }
+                            icon={Wrench}
+                            variant="primary"
+                            size="sm"
+                          >
+                            {runningRepairMode === conflict.recommended_mode
+                              ? 'Applying...'
+                              : conflict.action_label}
+                          </LockedButton>
+                        ) : conflict.recommended_mode === 'backup_now' ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate('/housekeeping/backups')}
+                            className="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                          >
+                            {conflict.action_label}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => navigate('/housekeeping/restore')}
+                            className="px-3 py-1.5 rounded-xl border border-slate-300 text-slate-800 text-xs font-semibold hover:bg-slate-50"
+                          >
+                            {conflict.action_label}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Safe Idempotent Recovery Actions */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Guided Non-Destructive Recovery Operations</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Every mutating recovery step automatically captures a pre-repair encrypted <code className="font-mono">.edu v3</code> snapshot before running and preserves live student, batch, and fee ledger records.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(
+                [
+                  {
+                    mode: 'migrate' as const,
+                    title: 'Upgrade & Align Vault Schema',
+                    desc: 'Applies any pending forward schema upgrades and verifies target release parity without auto-downgrading data.',
+                    btn: 'Run Schema Upgrade',
+                  },
+                  {
+                    mode: 'rebuild_indexes' as const,
+                    title: 'Optimize Vault Indexes & Statistics',
+                    desc: 'Rebuilds Data Vault storage indexes, refreshes planner statistics, and clears volatile metadata caches cleanly.',
+                    btn: 'Optimize Indexes',
+                  },
+                  {
+                    mode: 'rebuild_masters' as const,
+                    title: 'Repair Canonical Masters & Permissions',
+                    desc: 'Idempotently restores baseline roles, RBAC permissions, canonical subjects, and core settings while keeping live student and fee records untouched.',
+                    btn: 'Repair Canonical Masters',
+                  },
+                  {
+                    mode: 'cleanup_locks' as const,
+                    title: 'Clear Stale Vault Locks',
+                    desc: 'Safely inspects and clears verified orphaned lock markers preventing local Data Vault access.',
+                    btn: 'Clear Stale Locks',
+                  },
+                ]
+              ).map((action) => (
+                <div
+                  key={action.mode}
+                  className="border border-slate-200 rounded-xl p-4 flex flex-col justify-between gap-3 bg-slate-50/40"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-slate-900">{action.title}</div>
+                    <p className="text-[11px] text-slate-600 mt-1">{action.desc}</p>
+                  </div>
+                  <div className="flex items-center justify-end">
+                    <LockedButton
+                      isEditMode={isEditMode}
+                      isAuthorized={canManage}
+                      disabled={!!runningRepairMode}
+                      onClick={() => handleRunIntegrityRepair(action.mode)}
+                      icon={Wrench}
+                      variant="secondary"
+                      size="sm"
+                    >
+                      {runningRepairMode === action.mode ? 'Running...' : action.btn}
+                    </LockedButton>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 

@@ -1138,12 +1138,7 @@ def _create_progressive_asgi_app(shutdown_callback=None):
 
     @bootstrap_app.get("/health")
     async def _bootstrap_health():
-        return {
-            "status": "healthy",
-            "product": "PrathamOne EduOS",
-            "version": "1.182.0",
-            "alembic_head": "057_repair_teacher_assignments",
-        }
+        return _get_bootstrap_health_payload()
 
     if os.path.isdir(static_dir) and os.path.isfile(os.path.join(static_dir, "index.html")):
         assets_dir = os.path.join(static_dir, "assets")
@@ -1155,7 +1150,7 @@ def _create_progressive_asgi_app(shutdown_callback=None):
             if full_path == "api" or full_path.startswith("api/"):
                 return JSONResponse(status_code=404, content={"detail": "API endpoint not found"})
             if full_path == "health":
-                return {"status": "healthy"}
+                return _get_bootstrap_health_payload()
             static_root = Path(static_dir).resolve()
             candidate = (static_root / full_path).resolve()
             if candidate.is_relative_to(static_root) and candidate.is_file():
@@ -1299,6 +1294,29 @@ def _preload_data_root_env(app_root: Path, data_root: Path) -> tuple[Optional[Pa
     if len(os.environ.get("SECRET_KEY", "").strip()) < 32:
         os.environ["SECRET_KEY"] = secrets.token_hex(32)
     return (env_path if env_path.is_file() else None), env_vars
+
+
+_BOOTSTRAP_HEALTH_CACHE: dict[str, dict] = {}
+
+
+def _get_bootstrap_health_payload(backend_dir: Optional[Path] = None) -> dict:
+    """Return cached progressive-boot health payload synchronized with active VERSION and Alembic head."""
+    resolved_dir = backend_dir or BACKEND_DIR
+    cache_key = str(resolved_dir)
+    cached = _BOOTSTRAP_HEALTH_CACHE.get(cache_key)
+    if cached is not None:
+        return dict(cached)
+    app_version, build_number = _resolve_app_version_metadata()
+    heads, _, _ = _get_alembic_script_info(resolved_dir)
+    payload = {
+        "status": "healthy",
+        "product": "PrathamOne EduOS",
+        "version": app_version,
+        "build_number": build_number,
+        "alembic_head": heads[0] if heads else "unknown",
+    }
+    _BOOTSTRAP_HEALTH_CACHE[cache_key] = payload
+    return dict(payload)
 
 
 def _resolve_app_version_metadata() -> tuple[str, str]:
@@ -1463,155 +1481,85 @@ def _compute_pending_revisions(current_revs: list[str], heads: list[str], ordere
         return []
 
 
-def run_preflight_check(
+def run_integrity_check(
     app_root: Path,
     backend_dir: Path,
     data_root: Path,
     json_out: Optional[Path] = None,
     db_url_override: Optional[str] = None,
-    start_pg_if_stopped: bool = False,
+    start_pg_if_stopped: bool = True,
     actor: str = "cli",
+    operation: str = "integrity_check",
 ) -> tuple[int, dict]:
-    """Inspect existing installation, PostgreSQL cluster, Alembic schema state, disk space, and license parity."""
+    """Run unified multi-layer System Integrity & Recovery diagnostics across code, UI, datastore, locks, schema, and ledger parity."""
     _env_path, env_vars = _preload_data_root_env(app_root, data_root)
+    os.environ["PRATHAM_APP_ROOT"] = str(app_root)
+    os.environ["PRATHAM_DATA_ROOT"] = str(data_root)
     app_version, build_number = _resolve_app_version_metadata()
-    heads, all_known_revs, ordered_asc = _get_alembic_script_info(backend_dir)
 
-    installed_version = None
-    bootstrap_marker = data_root / ".bootstrap_complete"
-    if bootstrap_marker.is_file():
-        try:
-            marker_data = json.loads(bootstrap_marker.read_text(encoding="utf-8"))
-            if isinstance(marker_data, dict):
-                installed_version = marker_data.get("version") or marker_data.get("app_version")
-        except Exception:
-            pass
-    version_file = app_root / "VERSION"
-    if not installed_version and version_file.is_file():
-        try:
-            installed_version = version_file.read_text(encoding="utf-8").strip() or None
-        except Exception:
-            pass
+    from app.services.system_integrity_service import SystemIntegrityService
 
     data_dir = data_root / "data"
     has_pg_cluster = (data_dir / "PG_VERSION").is_file()
-    pg_cluster_major = (data_dir / "PG_VERSION").read_text(encoding="utf-8").strip() if has_pg_cluster else None
-
-    env_path = data_root / ".env"
-    if not env_path.is_file() and (app_root / ".env").is_file():
-        env_path = app_root / ".env"
-    env_vars = _load_env_file(env_path)
-
-    disk_target = data_root if data_root.exists() else app_root
-    usage = shutil.disk_usage(str(disk_target))
-    free_mb = int(usage.free // (1024 * 1024))
-
     db_url = (db_url_override or env_vars.get("DATABASE_URL") or "").strip()
     if not db_url and env_vars.get("POSTGRES_PORT"):
         db_pw = env_vars.get("POSTGRES_PASSWORD") or "postgres"
         db_url = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{env_vars['POSTGRES_PORT']}/prashant_academy"
 
+    probe_port = int(os.environ.get("POSTGRES_PORT") or env_vars.get("POSTGRES_PORT") or "5433")
     started_pg_proc = None
-    db_state: dict = {"reachable": False, "current_revisions": [], "unknown_revisions": [], "license": {}}
-    db_error = ""
-
-    if not db_url and not has_pg_cluster:
-        recommendation = "FRESH_INSTALL"
-        reason = "No existing database cluster or runtime environment found; safe for clean installation."
-        exit_code = 0
-    else:
-        if start_pg_if_stopped and has_pg_cluster and not db_url_override:
+    pg_start_error = None
+    if start_pg_if_stopped and has_pg_cluster and not db_url_override:
+        locks_preview = SystemIntegrityService.inspect_locks_and_ports(
+            app_root,
+            data_root,
+            probe_port,
+            int(os.environ.get("PORT") or 2026),
+        )
+        if not locks_preview.get("stale_lock") and not _is_port_in_use(probe_port):
             try:
-                probe_port = int(env_vars.get("POSTGRES_PORT") or "5433")
-                if not _is_port_in_use(probe_port):
-                    started_pg_proc, probe_port = _start_embedded_postgres(app_root, backend_dir, data_root=data_root)
-                    db_pw = env_vars.get("POSTGRES_PASSWORD") or "postgres"
-                    db_url = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{probe_port}/prashant_academy"
+                started_pg_proc, probe_port = _start_embedded_postgres(
+                    app_root,
+                    backend_dir,
+                    data_root=data_root,
+                    run_bootstrap=False,
+                )
+                db_pw = env_vars.get("POSTGRES_PASSWORD") or os.environ.get("POSTGRES_PASSWORD") or "postgres"
+                db_url = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{probe_port}/prashant_academy"
+                os.environ["POSTGRES_PORT"] = str(probe_port)
             except Exception as exc:
-                db_error = str(exc)
+                pg_start_error = str(exc)
 
-        try:
-            if db_url:
-                db_state = asyncio.run(_inspect_database_state(db_url, all_known_revs))
-        except Exception as exc:
-            db_error = str(exc)
-        finally:
-            if started_pg_proc is not None:
-                _stop_postgres_graceful(app_root, started_pg_proc, data_root)
-
-        current_revs = db_state.get("current_revisions", [])
-        unknown_revs = db_state.get("unknown_revisions", [])
-        pending_revs = _compute_pending_revisions(current_revs, heads, ordered_asc) if db_state.get("reachable") else []
-
-        if not db_state.get("reachable"):
-            recommendation = "MANUAL_INTERVENTION"
-            reason = f"Existing installation detected, but PostgreSQL database could not be inspected: {db_error or 'connection unavailable'}."
-            exit_code = 2
-        elif unknown_revs:
-            recommendation = "MANUAL_INTERVENTION"
-            reason = f"Unrecognized or conflicting Alembic revision(s) in database: {', '.join(unknown_revs)}."
-            exit_code = 2
-        elif not db_state.get("has_institutions_table") and bootstrap_marker.is_file():
-            recommendation = "RECOVERY_REQUIRED"
-            reason = "Database is reachable, but core 'institutions' table is missing despite previous bootstrap marker."
-            exit_code = 3
-        elif pending_revs:
-            recommendation = "UPGRADE_WITH_MIGRATION"
-            reason = f"Database is healthy at {current_revs or ['uninitialized']} and requires {len(pending_revs)} Alembic migration(s) to reach head {heads}."
-            exit_code = 0
-        elif installed_version and installed_version != app_version:
-            recommendation = "UPGRADE_STANDARD"
-            reason = f"Database schema is already at head {heads}; upgrading runtime from {installed_version} to {app_version}."
-            exit_code = 0
-        else:
-            recommendation = "UP_TO_DATE"
-            reason = f"Installed schema matches target head {heads} and version {app_version}."
-            exit_code = 0
+    if db_url:
+        os.environ["DATABASE_URL"] = db_url
 
     try:
-        from app.core.hardware import get_machine_hardware_fingerprint
-
-        machine_fp = get_machine_hardware_fingerprint()
-    except Exception:
-        machine_fp = "UNKNOWN"
-
-    lic_info = db_state.get("license") or {}
-    registered_hw = lic_info.get("installation_id")
-    hardware_match = None
-    if registered_hw:
-        hardware_match = registered_hw.strip().upper() == machine_fp.strip().upper()
-
-    pending_revs_out = (
-        _compute_pending_revisions(db_state.get("current_revisions", []), heads, ordered_asc)
-        if db_state.get("reachable")
-        else []
-    )
-    report = {
-        "recommendation": recommendation,
-        "reason": reason,
-        "target_version": app_version,
-        "target_build": build_number,
-        "installed_version": installed_version,
-        "app_root": str(app_root),
-        "data_root": str(data_root),
-        "has_pg_cluster": has_pg_cluster,
-        "pg_cluster_major": pg_cluster_major,
-        "free_disk_mb": free_mb,
-        "db_reachable": bool(db_state.get("reachable")),
-        "postgres_version": db_state.get("postgres_version"),
-        "schema_current": db_state.get("current_revisions", []),
-        "schema_target": heads,
-        "pending_migrations": pending_revs_out,
-        "pending_count": len(pending_revs_out),
-        "institutions_count": db_state.get("institutions_count", 0),
-        "students_count": db_state.get("students_count", 0),
-        "license_present": bool(lic_info.get("has_artifact") or lic_info.get("serial_number")),
-        "license_serial": lic_info.get("serial_number"),
-        "license_registered_hardware": registered_hw,
-        "machine_hardware_fingerprint": machine_fp,
-        "hardware_match": hardware_match,
-        "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    }
+        exit_code, report = asyncio.run(
+            SystemIntegrityService.diagnose_all(
+                app_root=app_root,
+                backend_dir=backend_dir,
+                data_root=data_root,
+                db_url_override=db_url or None,
+                pg_port_override=probe_port,
+            )
+        )
+        if pg_start_error and not report.get("db_reachable"):
+            report["reason"] = f"Local Data Vault failed to start cleanly: {pg_start_error}"
+            report["conflicts"].insert(
+                0,
+                {
+                    "code": "VAULT_START_FAILED",
+                    "severity": "critical",
+                    "title": "Data Vault Startup Failed",
+                    "summary": report["reason"],
+                    "technical_detail": pg_start_error,
+                    "recommended_mode": "cleanup_locks" if report.get("locks", {}).get("pid_file_present") else "restore_edu",
+                    "action_label": "Clear Stale Vault Locks" if report.get("locks", {}).get("pid_file_present") else "Restore .edu v3 Backup",
+                },
+            )
+    finally:
+        if started_pg_proc is not None:
+            _stop_postgres_graceful(app_root, started_pg_proc, data_root)
 
     if _is_dir_writable(data_root):
         try:
@@ -1619,15 +1567,15 @@ def run_preflight_check(
                 data_root,
                 {
                     "actor": actor,
-                    "operation": "preflight_check",
+                    "operation": operation,
                     "app_version": app_version,
                     "build_number": build_number,
-                    "schema_before": report["schema_current"],
-                    "schema_after": report["schema_current"],
-                    "pending_migrations": pending_revs_out,
-                    "recommendation": recommendation,
+                    "schema_before": report.get("schema_current", []),
+                    "schema_after": report.get("schema_current", []),
+                    "pending_migrations": report.get("pending_migrations", []),
+                    "recommendation": report.get("recommendation"),
                     "outcome": "ok" if exit_code == 0 else "blocked",
-                    "reason": reason,
+                    "reason": report.get("reason"),
                 },
             )
         except Exception:
@@ -1638,6 +1586,114 @@ def run_preflight_check(
         json_out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
     return exit_code, report
+
+
+def run_preflight_check(
+    app_root: Path,
+    backend_dir: Path,
+    data_root: Path,
+    json_out: Optional[Path] = None,
+    db_url_override: Optional[str] = None,
+    start_pg_if_stopped: bool = False,
+    actor: str = "cli",
+) -> tuple[int, dict]:
+    """Inspect existing installation, Data Vault cluster, schema state, disk space, and license parity via SSOT Integrity Service."""
+    return run_integrity_check(
+        app_root=app_root,
+        backend_dir=backend_dir,
+        data_root=data_root,
+        json_out=json_out,
+        db_url_override=db_url_override,
+        start_pg_if_stopped=start_pg_if_stopped,
+        actor=actor,
+        operation="preflight_check",
+    )
+
+
+def run_repair(
+    app_root: Path,
+    backend_dir: Path,
+    data_root: Path,
+    mode: str,
+    json_out: Optional[Path] = None,
+    db_url_override: Optional[str] = None,
+    actor: str = "cli",
+) -> tuple[int, dict]:
+    """Execute idempotent System Integrity & Recovery repair mode with automatic pre-repair snapshot."""
+    _env_path, env_vars = _preload_data_root_env(app_root, data_root)
+    os.environ["PRATHAM_APP_ROOT"] = str(app_root)
+    os.environ["PRATHAM_DATA_ROOT"] = str(data_root)
+    app_version, build_number = _resolve_app_version_metadata()
+
+    from app.services.system_integrity_service import SystemIntegrityService
+
+    clean_mode = (mode or "").strip().lower()
+    has_pg_cluster = (data_root / "data" / "PG_VERSION").is_file()
+    db_url = (db_url_override or env_vars.get("DATABASE_URL") or "").strip()
+    if not db_url and env_vars.get("POSTGRES_PORT"):
+        db_pw = env_vars.get("POSTGRES_PASSWORD") or "postgres"
+        db_url = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{env_vars['POSTGRES_PORT']}/prashant_academy"
+
+    started_pg_proc = None
+    try:
+        if (
+            clean_mode != "cleanup_locks"
+            and has_pg_cluster
+            and not db_url_override
+            and (_resolve_datastore_dir(app_root) / "bin" / "postgres.exe").is_file()
+        ):
+            probe_port = int(os.environ.get("POSTGRES_PORT") or env_vars.get("POSTGRES_PORT") or "5433")
+            if not _is_port_in_use(probe_port):
+                started_pg_proc, probe_port = _start_embedded_postgres(
+                    app_root,
+                    backend_dir,
+                    data_root=data_root,
+                    run_bootstrap=False,
+                )
+                db_pw = env_vars.get("POSTGRES_PASSWORD") or os.environ.get("POSTGRES_PASSWORD") or "postgres"
+                db_url = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{probe_port}/prashant_academy"
+                os.environ["POSTGRES_PORT"] = str(probe_port)
+
+        if db_url:
+            os.environ["DATABASE_URL"] = db_url
+
+        result = asyncio.run(
+            SystemIntegrityService.repair(
+                clean_mode,
+                app_root=app_root,
+                backend_dir=backend_dir,
+                data_root=data_root,
+                db_url_override=db_url or None,
+                actor=actor,
+            )
+        )
+        if _is_dir_writable(data_root):
+            _append_upgrade_audit_event(
+                data_root,
+                {
+                    "actor": actor,
+                    "operation": f"repair_{clean_mode}",
+                    "app_version": app_version,
+                    "build_number": build_number,
+                    "outcome": "success",
+                    "reason": f"Completed repair mode '{clean_mode}'.",
+                    "backup_path": (result.get("pre_repair_backup") or {}).get("filename"),
+                },
+            )
+        if json_out is not None:
+            json_out.parent.mkdir(parents=True, exist_ok=True)
+            json_out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+        return 0, result
+    except Exception as exc:
+        logging.getLogger("app").exception("System integrity repair '%s' failed", mode)
+        err_payload = {"outcome": "failed", "mode": clean_mode, "error": str(exc)}
+        if json_out is not None:
+            json_out.parent.mkdir(parents=True, exist_ok=True)
+            json_out.write_text(json.dumps(err_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        return 1, err_payload
+    finally:
+        if started_pg_proc is not None:
+            _stop_postgres_graceful(app_root, started_pg_proc, data_root)
 
 
 def run_migrate_only(
@@ -1890,6 +1946,13 @@ def main():
     parser.add_argument("--configure-domains", action="store_true", help="Configure local hosts and portproxy and exit")
     parser.add_argument("--healthcheck-smoke", action="store_true", help="Verify app import, .pyd extensions, and OpenAPI schema")
     parser.add_argument("--preflight-check", action="store_true", help="Inspect installation, DB schema, disk space, and license parity cleanly")
+    parser.add_argument("--integrity-check", action="store_true", help="Run unified System Integrity & Recovery diagnostics across all layers and exit")
+    parser.add_argument(
+        "--repair",
+        choices=["migrate", "rebuild_indexes", "rebuild_masters", "cleanup_locks"],
+        default="",
+        help="Execute an idempotent System Integrity & Recovery repair mode and exit",
+    )
     parser.add_argument("--migrate-only", action="store_true", help="Execute forward Alembic migrations to head with schema verification and exit")
     parser.add_argument("--backup-now", action="store_true", help="Run a headless verified PostgreSQL backup and exit")
     parser.add_argument("--prune", action="store_true", help="Apply GFS retention pruning alongside --backup-now")
@@ -1922,18 +1985,44 @@ def main():
         print(f"SMOKE_OK paths={paths_count}")
         return
 
-    if args.preflight_check:
+    if args.preflight_check or args.integrity_check:
         _verify_pyd_integrity()
         json_out = Path(args.json_out) if args.json_out.strip() else None
-        code, report = run_preflight_check(
+        if args.integrity_check:
+            code, report = run_integrity_check(
+                APP_ROOT,
+                BACKEND_DIR,
+                DATA_ROOT,
+                json_out=json_out,
+                start_pg_if_stopped=True,
+                actor=args.actor or "cli",
+            )
+        else:
+            code, report = run_preflight_check(
+                APP_ROOT,
+                BACKEND_DIR,
+                DATA_ROOT,
+                json_out=json_out,
+                start_pg_if_stopped=True,
+                actor=args.actor or "cli",
+            )
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        sys.exit(code)
+
+    if args.repair:
+        _verify_pyd_integrity()
+        backend_log_path = DATA_ROOT / "logs" / "backend_server.log"
+        _configure_rotating_logging(backend_log_path)
+        json_out = Path(args.json_out) if args.json_out.strip() else None
+        code, result = run_repair(
             APP_ROOT,
             BACKEND_DIR,
             DATA_ROOT,
+            mode=args.repair,
             json_out=json_out,
-            start_pg_if_stopped=True,
             actor=args.actor or "cli",
         )
-        print(json.dumps(report, indent=2, ensure_ascii=False))
+        print(json.dumps(result, indent=2, ensure_ascii=False))
         sys.exit(code)
 
     if args.migrate_only:

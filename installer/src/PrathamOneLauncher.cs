@@ -40,8 +40,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Smritisys & AITDL Networks")]
 [assembly: AssemblyProduct("PrathamOne EduOS")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 PrathamOne EduOS")]
-[assembly: AssemblyVersion("1.194.3.0")]
-[assembly: AssemblyFileVersion("1.194.3.0")]
+[assembly: AssemblyVersion("1.195.0.0")]
+[assembly: AssemblyFileVersion("1.195.0.0")]
 
 namespace PrathamOne
 {
@@ -258,6 +258,18 @@ namespace PrathamOne
         private bool isWebViewInitialized = false;
         private bool hasLoadedOnce = false;
         private bool isExiting = false;
+
+        // Native System Integrity & Recovery Panel
+        private Panel recoveryPanel = null;
+        private Label lblRecoveryBadge = null;
+        private Label lblRecoveryMessage = null;
+        private TextBox txtRecoveryDetails = null;
+        private Button btnRepairMigrate = null;
+        private Button btnRepairIndexesMasters = null;
+        private Button btnRestoreEduBackup = null;
+        private Button btnOpenDiagnosticsLog = null;
+        private Button btnRetryLaunch = null;
+        private bool isRecoveryBusy = false;
 
         public MainWindow()
         {
@@ -476,7 +488,7 @@ namespace PrathamOne
 
             // Footer Label
             lblSplashFooter = new Label();
-            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.194.3";
+            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.195.0";
             lblSplashFooter.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular);
             lblSplashFooter.ForeColor = Color.FromArgb(130, 150, 172);
             lblSplashFooter.BackColor = SplashCanvasColor;
@@ -524,6 +536,7 @@ namespace PrathamOne
         {
             trayMenu = new ContextMenu();
             trayMenu.MenuItems.Add(new MenuItem("Open PrathamOne EduOS", OnTrayOpen));
+            trayMenu.MenuItems.Add(new MenuItem("System Integrity & Recovery...", OnTrayOpenIntegrity));
             trayMenu.MenuItems.Add(new MenuItem("Copy LAN Network URL", OnTrayCopyLanUrl));
             trayMenu.MenuItems.Add("-");
             trayMenu.MenuItems.Add(new MenuItem("Exit", OnTrayExit));
@@ -541,6 +554,25 @@ namespace PrathamOne
             LogInfo("[LOAD] MainWindow_Load started.");
             // 1. Initialize WebView2 in parallel
             await InitializeWebViewAsync();
+
+            if (HasRecoveryArg())
+            {
+                LogInfo("[LOAD] Launched with --recovery flag; opening System Integrity & Recovery.");
+                Thread diagThread = new Thread(() =>
+                {
+                    int exitCode;
+                    string outJson;
+                    RunBackendUtility("--integrity-check", out exitCode, out outJson);
+                    string rec = ExtractJsonField(outJson, "recommendation");
+                    string rsn = ExtractJsonField(outJson, "reason");
+                    if (string.IsNullOrEmpty(rec)) rec = "DIAGNOSTIC_SCAN";
+                    if (string.IsNullOrEmpty(rsn)) rsn = "System Integrity & Recovery opened in diagnostic mode.";
+                    ShowRecoveryPanel(rec, rsn, outJson);
+                });
+                diagThread.IsBackground = true;
+                diagThread.Start();
+                return;
+            }
 
             // 2. Start background backend supervisor
             Thread startupThread = new Thread(StartServices);
@@ -906,6 +938,29 @@ namespace PrathamOne
                 string pythonwExe = Path.Combine(appDir, @"python\pythonw.exe");
                 string launcherPy = Path.Combine(appDir, @"scripts\windows_launcher.py");
 
+                // Fast native lock & version drift pre-check (<50ms; invokes backend --integrity-check only if conflict suspected)
+                if (File.Exists(standaloneBackendExe) && HasPotentialBootConflict())
+                {
+                    LogInfo("[INTEGRITY] Potential lock or upgrade version drift detected; running pre-flight --integrity-check...");
+                    this.Invoke(new Action(() =>
+                    {
+                        lblSplashStatus.Text = "Running System Integrity & Recovery pre-flight check...";
+                    }));
+                    int preExit;
+                    string preJson;
+                    RunBackendUtility("--integrity-check", out preExit, out preJson);
+                    if (preExit == 2 || preExit == 3)
+                    {
+                        string preRec = ExtractJsonField(preJson, "recommendation");
+                        string preReason = ExtractJsonField(preJson, "reason");
+                        if (string.IsNullOrEmpty(preRec)) preRec = (preExit == 3) ? "RECOVERY_REQUIRED" : "MANUAL_INTERVENTION";
+                        if (string.IsNullOrEmpty(preReason)) preReason = "Pre-flight integrity verification requires guided recovery before launching.";
+                        LogInfo("[INTEGRITY] Pre-flight halted boot (" + preRec + "): " + preReason);
+                        ShowRecoveryPanel(preRec, preReason, preJson);
+                        return;
+                    }
+                }
+
                 if (File.Exists(standaloneBackendExe))
                 {
                     LogInfo("[SERVICES] Spawning standalone native backend: " + standaloneBackendExe);
@@ -985,6 +1040,19 @@ namespace PrathamOne
                 int attempts = 0;
                 while (!isExiting && sw.Elapsed.TotalSeconds < 120)
                 {
+                    if (backendProcess != null && backendProcess.HasExited)
+                    {
+                        LogInfo("[SERVICES ERROR] Backend exited prematurely with code " + backendProcess.ExitCode);
+                        int crashExit;
+                        string crashJson;
+                        RunBackendUtility("--integrity-check", out crashExit, out crashJson);
+                        string rec = ExtractJsonField(crashJson, "recommendation");
+                        string rsn = ExtractJsonField(crashJson, "reason");
+                        if (string.IsNullOrEmpty(rec)) rec = "BACKEND_START_FAILED";
+                        if (string.IsNullOrEmpty(rsn)) rsn = "Backend service exited unexpectedly (code " + backendProcess.ExitCode + ").";
+                        ShowRecoveryPanel(rec, rsn, crashJson);
+                        return;
+                    }
                     attempts++;
                     Thread.Sleep(500);
 
@@ -1020,10 +1088,18 @@ namespace PrathamOne
                     }
                 }
 
-                LogInfo("[SERVICES WARN] Max healthcheck timeout reached. Attempting navigation to default port.");
-                appScheme = primaryScheme;
-                appPort = 2026;
-                this.Invoke(new Action(OnServiceReady));
+                if (!isExiting)
+                {
+                    LogInfo("[SERVICES WARN] Max healthcheck timeout reached. Running diagnostics for System Integrity & Recovery.");
+                    int timeoutExit;
+                    string timeoutJson;
+                    RunBackendUtility("--integrity-check", out timeoutExit, out timeoutJson);
+                    string rec = ExtractJsonField(timeoutJson, "recommendation");
+                    string rsn = ExtractJsonField(timeoutJson, "reason");
+                    if (string.IsNullOrEmpty(rec)) rec = "STARTUP_TIMEOUT";
+                    if (string.IsNullOrEmpty(rsn)) rsn = "PrathamOne Data Vault and web services did not respond within 120 seconds.";
+                    ShowRecoveryPanel(rec, rsn, timeoutJson);
+                }
             }
             catch (Exception ex)
             {
@@ -1133,6 +1209,395 @@ namespace PrathamOne
         private void OnTrayOpen(object sender, EventArgs e)
         {
             RestoreAndActivateWindow();
+        }
+
+        private void OnTrayOpenIntegrity(object sender, EventArgs e)
+        {
+            RestoreAndActivateWindow();
+            if (isServiceReady && webView != null && webView.Visible && webView.CoreWebView2 != null)
+            {
+                try
+                {
+                    webView.CoreWebView2.Navigate(appScheme + "://127.0.0.1:" + appPort + "/housekeeping/integrity");
+                    return;
+                }
+                catch { }
+            }
+            Thread diagThread = new Thread(() =>
+            {
+                int exitCode;
+                string outJson;
+                RunBackendUtility("--integrity-check", out exitCode, out outJson);
+                string rec = ExtractJsonField(outJson, "recommendation");
+                string rsn = ExtractJsonField(outJson, "reason");
+                ShowRecoveryPanel(
+                    string.IsNullOrEmpty(rec) ? "INTEGRITY_INSPECTION" : rec,
+                    string.IsNullOrEmpty(rsn) ? "On-demand System Integrity & Recovery diagnostic completed." : rsn,
+                    outJson
+                );
+            });
+            diagThread.IsBackground = true;
+            diagThread.Start();
+        }
+
+        private static bool HasRecoveryArg()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], "--recovery", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private bool HasPotentialBootConflict()
+        {
+            try
+            {
+                string pidPath = Path.Combine(dataRoot, @"data\postmaster.pid");
+                if (File.Exists(pidPath))
+                {
+                    string[] lines = File.ReadAllLines(pidPath);
+                    int pidVal = 0;
+                    if (lines.Length == 0 || !int.TryParse(lines[0].Trim().TrimStart('-'), out pidVal))
+                    {
+                        return true;
+                    }
+                    bool alive = false;
+                    try
+                    {
+                        Process proc = Process.GetProcessById(pidVal);
+                        if (!proc.HasExited && proc.ProcessName.IndexOf("postgres", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            alive = true;
+                        }
+                    }
+                    catch { alive = false; }
+                    if (!alive) return true;
+                }
+
+                string versionPath = Path.Combine(appDir, "VERSION");
+                string markerPath = Path.Combine(dataRoot, ".bootstrap_complete");
+                if (File.Exists(versionPath) && File.Exists(markerPath))
+                {
+                    string targetVer = File.ReadAllText(versionPath).Trim();
+                    string markerJson = File.ReadAllText(markerPath);
+                    string installedVer = ExtractJsonField(markerJson, "version");
+                    if (!string.IsNullOrEmpty(targetVer) && !string.IsNullOrEmpty(installedVer) &&
+                        !string.Equals(targetVer, installedVer, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static string ExtractJsonField(string jsonText, string key)
+        {
+            if (string.IsNullOrEmpty(jsonText) || string.IsNullOrEmpty(key)) return "";
+            try
+            {
+                string pattern = "\"" + Regex.Escape(key) + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"";
+                Match m = Regex.Match(jsonText, pattern);
+                if (m.Success)
+                {
+                    return Regex.Unescape(m.Groups[1].Value);
+                }
+            }
+            catch { }
+            return "";
+        }
+
+        private void RunBackendUtility(string arguments, out int exitCode, out string outputJson)
+        {
+            exitCode = -1;
+            outputJson = "";
+            string standaloneBackendExe = Path.Combine(appDir, @"backend\prathamone_backend.exe");
+            if (!File.Exists(standaloneBackendExe))
+            {
+                outputJson = "Backend executable not found at: " + standaloneBackendExe;
+                return;
+            }
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = standaloneBackendExe;
+                psi.Arguments = arguments + " --actor launcher --data-root \"" + dataRoot + "\"";
+                psi.WorkingDirectory = Path.Combine(appDir, "backend");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.EnvironmentVariables["PRATHAM_APP_ROOT"] = appDir;
+                psi.EnvironmentVariables["PRATHAM_DATA_ROOT"] = dataRoot;
+                psi.EnvironmentVariables["PRATHAM_ENV_FILE"] = Path.Combine(dataRoot, ".env");
+                psi.EnvironmentVariables["HOUSEKEEPING_BACKUPS_DIR"] = Path.Combine(dataRoot, "backups");
+                string dsBinDir = Path.Combine(appDir, @"runtime\datastore\bin");
+                if (!Directory.Exists(dsBinDir)) dsBinDir = Path.Combine(appDir, @"pgsql\bin");
+                if (Directory.Exists(dsBinDir))
+                {
+                    psi.EnvironmentVariables["HOUSEKEEPING_PG_BIN_DIR"] = dsBinDir;
+                }
+                using (Process p = Process.Start(psi))
+                {
+                    string stdout = p.StandardOutput.ReadToEnd();
+                    string stderr = p.StandardError.ReadToEnd();
+                    p.WaitForExit(90000);
+                    exitCode = p.HasExited ? p.ExitCode : -1;
+                    outputJson = !string.IsNullOrWhiteSpace(stdout) ? stdout : stderr;
+                }
+            }
+            catch (Exception ex)
+            {
+                outputJson = "Diagnostic execution error: " + ex.Message;
+            }
+        }
+
+        private void EnsureRecoveryPanel()
+        {
+            if (recoveryPanel != null) return;
+
+            recoveryPanel = new Panel();
+            recoveryPanel.Size = new Size(760, 480);
+            recoveryPanel.BackColor = Color.FromArgb(24, 38, 52);
+            recoveryPanel.BorderStyle = BorderStyle.FixedSingle;
+            recoveryPanel.Visible = false;
+            recoveryPanel.Location = new Point(
+                Math.Max(20, (this.ClientSize.Width - recoveryPanel.Width) / 2),
+                Math.Max(20, (this.ClientSize.Height - recoveryPanel.Height) / 2)
+            );
+            recoveryPanel.Anchor = AnchorStyles.None;
+
+            Label lblTitle = new Label();
+            lblTitle.Text = "PrathamOne EduOS  \u00b7  System Integrity & Recovery";
+            lblTitle.Font = new Font("Segoe UI", 14F, FontStyle.Bold);
+            lblTitle.ForeColor = Color.White;
+            lblTitle.Location = new Point(28, 24);
+            lblTitle.Size = new Size(700, 30);
+            recoveryPanel.Controls.Add(lblTitle);
+
+            lblRecoveryBadge = new Label();
+            lblRecoveryBadge.Text = "RECOVERY_REQUIRED";
+            lblRecoveryBadge.Font = new Font("Consolas", 9.5F, FontStyle.Bold);
+            lblRecoveryBadge.ForeColor = Color.FromArgb(253, 230, 138);
+            lblRecoveryBadge.Location = new Point(28, 58);
+            lblRecoveryBadge.Size = new Size(700, 22);
+            recoveryPanel.Controls.Add(lblRecoveryBadge);
+
+            lblRecoveryMessage = new Label();
+            lblRecoveryMessage.Text = "";
+            lblRecoveryMessage.Font = new Font("Segoe UI", 10F, FontStyle.Regular);
+            lblRecoveryMessage.ForeColor = Color.FromArgb(226, 232, 240);
+            lblRecoveryMessage.Location = new Point(28, 86);
+            lblRecoveryMessage.Size = new Size(700, 48);
+            recoveryPanel.Controls.Add(lblRecoveryMessage);
+
+            txtRecoveryDetails = new TextBox();
+            txtRecoveryDetails.Multiline = true;
+            txtRecoveryDetails.ReadOnly = true;
+            txtRecoveryDetails.ScrollBars = ScrollBars.Vertical;
+            txtRecoveryDetails.BackColor = Color.FromArgb(15, 23, 34);
+            txtRecoveryDetails.ForeColor = Color.FromArgb(148, 163, 184);
+            txtRecoveryDetails.Font = new Font("Consolas", 8.5F);
+            txtRecoveryDetails.Location = new Point(28, 144);
+            txtRecoveryDetails.Size = new Size(700, 195);
+            recoveryPanel.Controls.Add(txtRecoveryDetails);
+
+            btnRepairMigrate = CreateRecoveryButton("Upgrade & Migrate", 28, 358, 165, Color.FromArgb(37, 99, 235));
+            btnRepairMigrate.Click += (s, e) => ExecuteLauncherRepairSequence(new string[] { "migrate" }, "Upgrade & Migrate");
+            recoveryPanel.Controls.Add(btnRepairMigrate);
+
+            btnRepairIndexesMasters = CreateRecoveryButton("Rebuild Indexes & Masters", 203, 358, 200, Color.FromArgb(14, 116, 144));
+            btnRepairIndexesMasters.Click += (s, e) => ExecuteLauncherRepairSequence(new string[] { "cleanup_locks", "rebuild_masters", "rebuild_indexes" }, "Rebuild Indexes & Repair Masters");
+            recoveryPanel.Controls.Add(btnRepairIndexesMasters);
+
+            btnRestoreEduBackup = CreateRecoveryButton("Restore .edu v3 Backup", 413, 358, 165, Color.FromArgb(71, 85, 105));
+            btnRestoreEduBackup.Click += OnRestoreEduBackupClicked;
+            recoveryPanel.Controls.Add(btnRestoreEduBackup);
+
+            btnOpenDiagnosticsLog = CreateRecoveryButton("Open Diagnostics Log", 588, 358, 140, Color.FromArgb(51, 65, 85));
+            btnOpenDiagnosticsLog.Click += OnOpenDiagnosticsLogClicked;
+            recoveryPanel.Controls.Add(btnOpenDiagnosticsLog);
+
+            btnRetryLaunch = CreateRecoveryButton("Retry Application Launch", 28, 412, 700, Color.FromArgb(5, 150, 105));
+            btnRetryLaunch.Click += OnRetryLaunchClicked;
+            recoveryPanel.Controls.Add(btnRetryLaunch);
+
+            this.Controls.Add(recoveryPanel);
+        }
+
+        private static Button CreateRecoveryButton(string text, int x, int y, int w, Color bgColor)
+        {
+            Button btn = new Button();
+            btn.Text = text;
+            btn.Location = new Point(x, y);
+            btn.Size = new Size(w, 38);
+            btn.FlatStyle = FlatStyle.Flat;
+            btn.FlatAppearance.BorderSize = 0;
+            btn.BackColor = bgColor;
+            btn.ForeColor = Color.White;
+            btn.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            btn.Cursor = Cursors.Hand;
+            return btn;
+        }
+
+        private void ShowRecoveryPanel(string badge, string message, string technicalJson)
+        {
+            if (this.InvokeRequired)
+            {
+                this.Invoke(new Action(() => ShowRecoveryPanel(badge, message, technicalJson)));
+                return;
+            }
+            EnsureRecoveryPanel();
+            lblRecoveryBadge.Text = "STATUS: " + (string.IsNullOrEmpty(badge) ? "RECOVERY_REQUIRED" : badge);
+            lblRecoveryMessage.Text = message ?? "System integrity diagnostics flagged a condition requiring verification.";
+            txtRecoveryDetails.Text = string.IsNullOrEmpty(technicalJson) ? "No additional diagnostic payload available." : technicalJson;
+            if (splashPanel != null) splashPanel.Visible = false;
+            if (webView != null) webView.Visible = false;
+            recoveryPanel.Visible = true;
+            recoveryPanel.BringToFront();
+            if (trayIcon != null)
+            {
+                trayIcon.Text = "PrathamOne EduOS (System Integrity & Recovery)";
+            }
+        }
+
+        private void SetRecoveryButtonsEnabled(bool enabled)
+        {
+            if (this.InvokeRequired)
+            {
+                this.Invoke(new Action(() => SetRecoveryButtonsEnabled(enabled)));
+                return;
+            }
+            if (btnRepairMigrate != null) btnRepairMigrate.Enabled = enabled;
+            if (btnRepairIndexesMasters != null) btnRepairIndexesMasters.Enabled = enabled;
+            if (btnRestoreEduBackup != null) btnRestoreEduBackup.Enabled = enabled;
+            if (btnRetryLaunch != null) btnRetryLaunch.Enabled = enabled;
+        }
+
+        private void ExecuteLauncherRepairSequence(string[] modes, string actionTitle)
+        {
+            if (isRecoveryBusy) return;
+            isRecoveryBusy = true;
+            SetRecoveryButtonsEnabled(false);
+            lblRecoveryBadge.Text = "RUNNING: " + actionTitle.ToUpperInvariant();
+            lblRecoveryMessage.Text = "Capturing pre-repair encrypted .edu v3 snapshot and applying safe recovery steps...";
+
+            Thread worker = new Thread(() =>
+            {
+                StringBuilder logBuf = new StringBuilder();
+                bool allOk = true;
+                for (int i = 0; i < modes.Length; i++)
+                {
+                    int ec;
+                    string outTxt;
+                    RunBackendUtility("--repair " + modes[i], out ec, out outTxt);
+                    logBuf.AppendLine("=== Repair Step: " + modes[i] + " (exit=" + ec + ") ===");
+                    logBuf.AppendLine(outTxt);
+                    if (ec != 0 && modes[i] != "cleanup_locks")
+                    {
+                        allOk = false;
+                        break;
+                    }
+                }
+                int diagCode;
+                string diagJson;
+                RunBackendUtility("--integrity-check", out diagCode, out diagJson);
+                logBuf.AppendLine("=== Post-Repair Integrity Check (exit=" + diagCode + ") ===");
+                logBuf.AppendLine(diagJson);
+
+                this.Invoke(new Action(() =>
+                {
+                    isRecoveryBusy = false;
+                    SetRecoveryButtonsEnabled(true);
+                    txtRecoveryDetails.Text = logBuf.ToString();
+                    if (allOk && (diagCode == 0))
+                    {
+                        lblRecoveryBadge.Text = "REPAIRED  \u00b7  READY TO LAUNCH";
+                        lblRecoveryMessage.Text = actionTitle + " completed cleanly. Click 'Retry Application Launch' to open PrathamOne EduOS.";
+                    }
+                    else
+                    {
+                        lblRecoveryBadge.Text = "ATTENTION REQUIRED";
+                        lblRecoveryMessage.Text = actionTitle + " finished with warnings or remaining conflicts. Review details below or restore an encrypted .edu v3 backup.";
+                    }
+                }));
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        private void OnRestoreEduBackupClicked(object sender, EventArgs e)
+        {
+            try
+            {
+                if (isServiceReady && webView != null && webView.CoreWebView2 != null)
+                {
+                    recoveryPanel.Visible = false;
+                    webView.Visible = true;
+                    webView.CoreWebView2.Navigate(appScheme + "://127.0.0.1:" + appPort + "/backup-restore");
+                    return;
+                }
+                string backupsDir = Path.Combine(dataRoot, "backups");
+                Directory.CreateDirectory(backupsDir);
+                Process.Start("explorer.exe", "\"" + backupsDir + "\"");
+                MessageBox.Show(
+                    "Your verified encrypted .edu v3 snapshots are located in:\r\n" + backupsDir +
+                    "\r\n\r\nClick 'Retry Application Launch' to open the web Recovery Wizard (/backup-restore), or run 'Clear Locks & Repair' if the local Data Vault failed to start.",
+                    "PrathamOne EduOS — Restore .edu v3 Backup",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information
+                );
+            }
+            catch (Exception ex)
+            {
+                LogInfo("[RECOVERY] Restore .edu click error: " + ex.Message);
+            }
+        }
+
+        private void OnOpenDiagnosticsLogClicked(object sender, EventArgs e)
+        {
+            try
+            {
+                string auditLog = Path.Combine(dataRoot, @"logs\upgrade_audit.jsonl");
+                string backendLog = Path.Combine(dataRoot, @"logs\backend_server.log");
+                string logsDir = Path.Combine(dataRoot, "logs");
+                if (File.Exists(auditLog))
+                {
+                    Process.Start("notepad.exe", "\"" + auditLog + "\"");
+                }
+                else if (File.Exists(backendLog))
+                {
+                    Process.Start("notepad.exe", "\"" + backendLog + "\"");
+                }
+                else
+                {
+                    Directory.CreateDirectory(logsDir);
+                    Process.Start("explorer.exe", "\"" + logsDir + "\"");
+                }
+            }
+            catch (Exception ex)
+            {
+                LogInfo("[RECOVERY] Open diagnostics log failed: " + ex.Message);
+            }
+        }
+
+        private void OnRetryLaunchClicked(object sender, EventArgs e)
+        {
+            if (isRecoveryBusy) return;
+            ShutdownServices();
+            isServiceReady = false;
+            if (recoveryPanel != null) recoveryPanel.Visible = false;
+            if (splashPanel != null) splashPanel.Visible = true;
+            if (lblSplashStatus != null) lblSplashStatus.Text = "Re-initializing PrathamOne Data Vault and services...";
+            Thread retryThread = new Thread(StartServices);
+            retryThread.IsBackground = true;
+            retryThread.Start();
         }
 
         private void OnTrayCopyLanUrl(object sender, EventArgs e)

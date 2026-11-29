@@ -29,6 +29,7 @@ from app.models.user import User
 from app.services.financial_governance_service import FinancialFilter, FinancialGovernanceService
 from app.services.edu_backup_crypto import EduBackupUnlockError, EduBackupVersionConflictError
 from app.services.housekeeping_service import HousekeepingService, read_history_events
+from app.services.system_integrity_service import SystemIntegrityService, VALID_REPAIR_MODES
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["housekeeping"])
@@ -580,3 +581,54 @@ async def dispatch_existing_backup(
         "dispatched_count": len(dispatched),
         "results": dispatched,
     }
+
+
+class IntegrityRepairRequest(BaseModel):
+    mode: str = Field(..., min_length=3, max_length=40)
+
+
+@router.get("/integrity")
+async def get_system_integrity_diagnostics(
+    frontend_version: Optional[str] = Query(default=None),
+    frontend_build: Optional[str] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    _current_user: User = Depends(_require_housekeeping_view_or_backup_access),
+):
+    """Run multi-layer System Integrity & Recovery diagnostics across code, UI bundle, Data Vault, locks, schema, and ledger parity."""
+    _exit_code, report = await SystemIntegrityService.diagnose_all(
+        db=db,
+        frontend_version_override=frontend_version,
+        frontend_build_override=frontend_build,
+    )
+    return report
+
+
+@router.post("/integrity/repair")
+async def execute_system_integrity_repair(
+    payload: IntegrityRepairRequest,
+    institution_id: Optional[int] = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(_require_housekeeping_access),
+):
+    """Execute a safe, idempotent System Integrity & Recovery action (automatically capturing a pre-repair .edu v3 safety snapshot)."""
+    if payload.mode not in VALID_REPAIR_MODES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported repair mode '{payload.mode}'. Allowed: {', '.join(VALID_REPAIR_MODES)}",
+        )
+    inst_id = _resolve_housekeeping_inst_id(institution_id, current_user)
+    try:
+        result = await SystemIntegrityService.repair(
+            payload.mode,
+            db=db,
+            user=current_user,
+            actor=current_user.username,
+            institution_id=inst_id,
+        )
+        _, updated_report = await SystemIntegrityService.diagnose_all(db=db)
+        return {**result, "diagnostics": updated_report}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("System Integrity repair failed (%s)", payload.mode)
+        raise HTTPException(status_code=500, detail=str(exc))

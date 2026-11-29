@@ -476,6 +476,7 @@ export const CANONICAL_MODULE_REGISTRY: ModuleDefinition[] = [
       { id: 'housekeeping_restore', label: 'Restore & Drill', to: '/housekeeping/restore' },
       { id: 'housekeeping_maintenance', label: 'Maintenance & Vacuum', to: '/housekeeping/maintenance' },
       { id: 'housekeeping_schedules', label: 'Schedules & CLI', to: '/housekeeping/schedules' },
+      { id: 'housekeeping_integrity', label: 'System Integrity & Recovery', to: '/housekeeping/integrity' },
       { id: 'housekeeping_edu_wizard', label: 'Encrypted .edu v3 Restore', to: '/backup-restore' },
     ],
   },

@@ -20,10 +20,10 @@
 #define MyAppName "PrathamOne EduOS"
 #define MyAppDirName "PrathamOneEduOS"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.194.3"
+  #define MyAppVersion "1.195.0"
 #endif
 #ifndef MyAppFileVersion
-  #define MyAppFileVersion "1.194.3.0"
+  #define MyAppFileVersion "1.195.0.0"
 #endif
 #ifndef MyOutputBaseFilename
   #ifdef UseReleasePayload
@@ -1080,6 +1080,7 @@ var
   PgDump: String;
   PgPort: String;
   ResultCode: Integer;
+  PrecheckCode: Integer;
 begin
   // 1. Rule 013 & DPDP: Automated logical pg_dump + data snapshot before copying binaries on upgrade
   if (CurStep = ssInstall) and IsUpgradeMode then
@@ -1175,9 +1176,17 @@ begin
       );
       if ResultCode <> 0 then
       begin
+        Exec(
+          ExpandConstant('{app}\backend\prathamone_backend.exe'),
+          '--integrity-check --actor installer --data-root "' + GetWritableDataRoot('') + '" --json-out "' + GetWritableDataRoot('') + '\logs\installer_integrity.json"',
+          ExpandConstant('{app}\backend'),
+          SW_HIDE,
+          ewWaitUntilTerminated,
+          PrecheckCode
+        );
         UpdateInstallInfoCard(
           '  [Done]   Pre-upgrade .edu v3 vault backup & runtime extraction complete' + #13#10 +
-          '  [Alert]  Data vault upgrade check reported an error (no auto-downgrade)' + #13#10 +
+          '  [Alert]  System Integrity & Recovery flagged a Data Vault condition (no auto-downgrade)' + #13#10 +
           '  [Safe]   Pre-upgrade .edu v3 snapshot preserved in backups\ folder'
         );
         if not WizardSilent then
@@ -1186,13 +1195,17 @@ begin
             DumpFile := VerifiedBackupDumpFile
           else
             DumpFile := GetWritableDataRoot('') + '\backups';
-          MsgBox(
-            'PrathamOne EduOS binaries were updated, but the automated data vault integrity check returned exit code ' + IntToStr(ResultCode) + '.' + #13#10 + #13#10 +
-            'Your vault has NOT been auto-downgraded. Inspect logs\upgrade_audit.jsonl and use your verified pre-upgrade .edu v3 backup if restoration is needed:' + #13#10 +
-            DumpFile,
+          if MsgBox(
+            'PrathamOne EduOS updated application files cleanly, but the Data Vault integrity upgrade returned exit code ' + IntToStr(ResultCode) + '.' + #13#10 + #13#10 +
+            'Your vault has NOT been auto-downgraded. A full diagnostic report was saved to logs\installer_integrity.json and your pre-upgrade .edu v3 snapshot is safe in:' + #13#10 +
+            DumpFile + #13#10 + #13#10 +
+            'Would you like to open PrathamOne System Integrity & Recovery now?',
             mbError,
-            MB_OK
-          );
+            MB_YESNO
+          ) = IDYES then
+          begin
+            Exec(ExpandConstant('{app}\PrathamOne.exe'), '--recovery', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, PrecheckCode);
+          end;
         end;
       end
       else
@@ -1272,6 +1285,7 @@ var
   PgDump: String;
   PgPort: String;
   ResultCode: Integer;
+  PrecheckCode: Integer;
 begin
   if CurUninstallStep = usUninstall then
   begin

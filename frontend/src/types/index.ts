@@ -5576,6 +5576,77 @@ export interface HousekeepingReconciliationResult {
   }>
 }
 
+export interface HousekeepingIntegrityLayer {
+  id: string
+  label: string
+  status: 'healthy' | 'warning' | 'critical' | 'info'
+  version: string
+  detail: string
+}
+
+export interface HousekeepingIntegrityConflict {
+  code: string
+  severity: 'critical' | 'warning' | 'info'
+  title: string
+  summary: string
+  technical_detail: string
+  recommended_mode: 'migrate' | 'rebuild_indexes' | 'rebuild_masters' | 'cleanup_locks' | 'restore_edu' | 'backup_now' | 'manual'
+  action_label: string
+}
+
+export interface HousekeepingIntegrityReport {
+  status: 'healthy' | 'warning' | 'critical'
+  recommendation: string
+  reason: string
+  exit_code: number
+  target_version: string
+  target_build: string
+  installed_version?: string | null
+  free_disk_mb: number
+  db_reachable: boolean
+  schema_current: string[]
+  schema_target: string[]
+  pending_migrations: string[]
+  pending_count: number
+  missing_core_tables: string[]
+  frontend: {
+    version: string
+    build_number?: string | null
+    version_parity: boolean
+  }
+  snapshots: {
+    count: number
+    latest_filename?: string | null
+    latest_age_hours?: number | null
+    verified: boolean
+    stale: boolean
+  }
+  ledger_parity?: {
+    is_reconciled: boolean
+    variance: number
+    broken_invoices_count: number
+  } | null
+  layers: HousekeepingIntegrityLayer[]
+  conflicts: HousekeepingIntegrityConflict[]
+  can_auto_repair: boolean
+  checked_at: string
+}
+
+export interface HousekeepingIntegrityRepairResponse {
+  mode: string
+  status: string
+  actor: string
+  pre_repair_backup: {
+    captured: boolean
+    filename?: string
+    sha256?: string
+    reason?: string
+  }
+  details: Record<string, any>
+  repaired_at: string
+  diagnostics: HousekeepingIntegrityReport
+}
+
 export interface HousekeepingHistoryEvent {
   timestamp: string
   action: string
