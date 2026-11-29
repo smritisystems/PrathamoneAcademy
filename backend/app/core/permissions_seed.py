@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-28
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description Single Source of Truth (SSOT) baseline roles and granular module permissions seeded during bootstrap and migrations.
 #  */
@@ -212,6 +212,17 @@ def _expand_role_permissions() -> list[tuple[str, str, str]]:
     for act, rnames in planning_perms.items():
         for role_name in rnames:
             entries.append((role_name, "planning", act))
+
+    # 10. Digital Library & Study Materials (065)
+    library_all = ("view", "upload", "curate", "manage_scopes", "analytics", "policy", "delete")
+    for role_name in ("superadmin", "super_admin", "sysadmin", "admin", "principal", "coordinator"):
+        for act in library_all:
+            entries.append((role_name, "library", act))
+    for act in ("view", "upload", "curate", "manage_scopes", "analytics"):
+        entries.append(("teacher", "library", act))
+    for act in ("view", "upload"):
+        entries.append(("staff", "library", act))
+    entries.append(("student", "library", "view"))
 
     return list(dict.fromkeys(entries))
 

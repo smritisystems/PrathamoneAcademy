@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-26
+ * @updated     2026-11-29
  *
  * @description Examinations flagship workspace featuring 7 dedicated submenus: overview, schedules, marks entry, analytics, report cards, question papers, and settings.
  */
@@ -28,7 +28,8 @@ import {
   Settings, Download, Search, RefreshCw, ChevronRight, Sliders,
   HelpCircle, BookOpen, Clock, ShieldCheck, Sparkles, Filter, Eye
 } from 'lucide-react'
-import { standardsApi, academicYearsApi, examinationsApi, settingsApi } from '../api/endpoints'
+import { standardsApi, academicYearsApi, examinationsApi, settingsApi, libraryApi } from '../api/endpoints'
+import LibraryReaderModal from '../components/library/LibraryReaderModal'
 import { useAuthStore } from '../store/authStore'
 import { useEditModeStore } from '../store/editModeStore'
 import { useEnvironmentStore } from '../store/environmentStore'
@@ -46,7 +47,7 @@ import { useTableSort } from '../hooks/useTableSort'
 import Modal from '../components/Modal'
 import ReportCardModal from '../components/ReportCardModal'
 import ReportIntelligenceBanner from '../components/reports/ReportIntelligenceBanner'
-import type { ExamMarksSheet, ExamAnalyticsData } from '../types'
+import type { ExamMarksSheet, ExamAnalyticsData, StudyMaterialItem } from '../types'
 import toast from 'react-hot-toast'
 
 export type ExamTabKey =
@@ -172,6 +173,21 @@ function ExaminationsContent() {
   })
 
   const currentStandardId = selectedStandardId || (standards[0]?.id ? String(standards[0].id) : '')
+
+  const [activePaperReaderItem, setActivePaperReaderItem] = useState<StudyMaterialItem | null>(null)
+  const { data: pyqLibraryData, isLoading: loadingPyqPapers } = useQuery({
+    queryKey: ['library-pyq-papers', selectedInstitutionId, currentStandardId],
+    queryFn: () =>
+      libraryApi
+        .listItems({
+          resource_kind: 'pyq',
+          standard_id: currentStandardId ? Number(currentStandardId) : undefined,
+          limit: 60,
+        })
+        .then((r) => r.data),
+    enabled: activeTab === 'papers',
+    staleTime: 2 * 60 * 1000,
+  })
 
   // Fetch examinations
   const { data: exams = [], isLoading } = useQuery({
@@ -1320,45 +1336,71 @@ function ExaminationsContent() {
       {/* ────────────────────────────────────────────────────────────────────────── */}
       {activeTab === 'papers' && (
         <div className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-100">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Question Papers & Blueprint Archives
+                Question Papers, PYQs & Blueprint Archives
               </h3>
               <p className="text-xs text-slate-500">
-                Test blueprints, chapter-wise weightage matrices, and question bank coverage
+                Live Digital Library PYQ archive synced across standards & examination tracks
               </p>
             </div>
+            <Link
+              to="/library/upload"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold transition"
+            >
+              <Plus className="w-3.5 h-3.5" /> Upload PYQ in Digital Library
+            </Link>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {[
-              { title: 'Mathematics Unit Test 1 Blueprint', code: 'MATH-BP-01', chapters: 'Algebra, Trigonometry', marks: 100, date: '15 Oct 2026' },
-              { title: 'Physics Mid-Term Assessment Paper', code: 'PHY-MT-02', chapters: 'Kinematics, Thermodynamics', marks: 100, date: '28 Oct 2026' },
-              { title: 'Chemistry Weekly Mock Test Series', code: 'CHEM-WK-04', chapters: 'Organic Reaction Mechanism', marks: 50, date: '04 Nov 2026' },
-              { title: 'Biology Chapter Assessment Blueprint', code: 'BIO-BP-03', chapters: 'Genetics, Evolution', marks: 75, date: '06 Nov 2026' },
-            ].map((p, idx) => (
-              <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-white transition-all shadow-xs space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono font-bold text-primary-700 bg-primary-50 px-2 py-0.5 rounded-md border border-primary-200">
-                    {p.code}
-                  </span>
-                  <span className="text-xs text-slate-400">{p.date}</span>
+          {loadingPyqPapers ? (
+            <p className="text-xs text-slate-400 py-8 text-center">Loading Question Papers archive…</p>
+          ) : (pyqLibraryData?.items?.length || 0) === 0 ? (
+            <div className="py-10 text-center space-y-2">
+              <FileSpreadsheet className="w-8 h-8 text-slate-300 mx-auto" />
+              <p className="text-sm font-bold text-slate-700">No Question Papers / PYQs uploaded yet</p>
+              <p className="text-xs text-slate-500">
+                Upload PDFs tagged as Question Bank / PYQ in Digital Library to make them accessible here and in Student Portal.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {pyqLibraryData?.items.map((paper) => (
+                <div key={paper.id} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-white transition-all shadow-xs space-y-2 flex flex-col justify-between">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-mono font-bold text-primary-700 bg-primary-50 px-2 py-0.5 rounded-md border border-primary-200">
+                        {paper.exam_track || paper.file_type}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-400">
+                        {paper.page_count ? `${paper.page_count} pages` : new Date(paper.created_at).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <h4 className="font-bold text-slate-900 text-sm">{paper.title}</h4>
+                    <p className="text-xs text-slate-500">
+                      {paper.subject_name || 'General'} · {paper.standard_name || 'All Standards'}
+                      {paper.chapter_tag ? ` · ${paper.chapter_tag}` : ''}
+                    </p>
+                  </div>
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setActivePaperReaderItem(paper)}
+                      className="inline-flex items-center gap-1 text-primary-700 hover:text-primary-800 transition font-bold"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Open Reader
+                    </button>
+                    <Link
+                      to="/library/question-banks"
+                      className="text-[11px] text-slate-500 hover:text-slate-700"
+                    >
+                      Manage in Library
+                    </Link>
+                  </div>
                 </div>
-                <h4 className="font-bold text-slate-900 text-sm">{p.title}</h4>
-                <p className="text-xs text-slate-500">Syllabus: {p.chapters}</p>
-                <div className="pt-2 flex items-center justify-between text-xs font-semibold">
-                  <span className="text-slate-600">Max Marks: {p.marks}</span>
-                  <button
-                    onClick={() => toast.success(`Downloading ${p.code} Question Blueprint PDF...`)}
-                    className="inline-flex items-center gap-1 text-primary-700 hover:text-primary-800 transition"
-                  >
-                    <Download className="w-3.5 h-3.5" /> PDF
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1873,6 +1915,11 @@ function ExaminationsContent() {
           </div>
         </div>
       )}
+
+      <LibraryReaderModal
+        item={activePaperReaderItem}
+        onClose={() => setActivePaperReaderItem(null)}
+      />
     </div>
   )
 }

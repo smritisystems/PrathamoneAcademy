@@ -11,9 +11,9 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-07
-#  * @updated     2026-11-16
+#  * @updated     2026-11-29
 #  *
-#  * @description REST API router managing academic study materials, question banks, and syllabus documents.
+#  * @description Backward-compatible REST API router delegating to unified Digital Library / StudyMaterial SSOT master.
 #  */
 
 from typing import Optional, List, Dict, Any
@@ -23,27 +23,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, desc
 
 from app.core.database import get_db
-from app.core.deps import get_current_active_user, enforce_institution_access
+from app.core.deps import get_current_active_user, enforce_institution_access, get_data_environment
 from app.models.user import User
 from app.models.portal import StudyMaterial
 from app.models.standard import Standard
 from app.models.subject import Subject, SubjectMapping
 from app.models.division import Division
+from app.services.library_service import cleanup_orphan_blob_if_unused, infer_resource_kind, resolve_subject_lineage
 
 router = APIRouter()
 
-ALLOWED_MANAGE_ROLES = {"superadmin", "super_admin", "admin", "sysadmin", "teacher", "academic_coordinator", "staff"}
+ALLOWED_MANAGE_ROLES = {"superadmin", "super_admin", "admin", "sysadmin", "principal", "coordinator", "teacher", "staff"}
 
 
 class StudyMaterialCreate(BaseModel):
-    standard_id: int
-    subject_id: int
+    standard_id: Optional[int] = None
+    subject_id: Optional[int] = None
     division_id: Optional[int] = None
     title: str = Field(..., min_length=2, max_length=200)
     description: Optional[str] = None
     file_type: str = Field(default="Notes", max_length=50)
+    resource_kind: Optional[str] = Field(default=None, max_length=40)
     file_url: str = Field(..., min_length=1, max_length=500)
     file_size_bytes: int = Field(default=0, ge=0)
+    chapter_tag: Optional[str] = None
+    exam_track: Optional[str] = None
 
 
 class StudyMaterialUpdate(BaseModel):
@@ -53,8 +57,11 @@ class StudyMaterialUpdate(BaseModel):
     title: Optional[str] = Field(None, min_length=2, max_length=200)
     description: Optional[str] = None
     file_type: Optional[str] = None
+    resource_kind: Optional[str] = None
     file_url: Optional[str] = None
     file_size_bytes: Optional[int] = None
+    chapter_tag: Optional[str] = None
+    exam_track: Optional[str] = None
 
 
 @router.get("", response_model=Dict[str, Any])
@@ -69,17 +76,23 @@ async def list_study_materials(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     institution_id: int = Depends(enforce_institution_access),
+    data_env: str = Depends(get_data_environment),
 ):
     """
     List all study materials for the active institution with joined standard, subject, and division metadata.
     """
     stmt = (
         select(StudyMaterial, Standard.name.label("standard_name"), Subject.name.label("subject_name"), Division.name.label("division_name"))
-        .join(Standard, StudyMaterial.standard_id == Standard.id)
-        .join(Subject, StudyMaterial.subject_id == Subject.id)
+        .outerjoin(Standard, StudyMaterial.standard_id == Standard.id)
+        .outerjoin(Subject, StudyMaterial.subject_id == Subject.id)
         .outerjoin(Division, StudyMaterial.division_id == Division.id)
-        .where(StudyMaterial.institution_id == institution_id)
+        .where(
+            StudyMaterial.institution_id == institution_id,
+            StudyMaterial.status != "archived",
+        )
     )
+    if data_env in ("PRODUCTION", "TRAINING"):
+        stmt = stmt.where(StudyMaterial.is_demo == (data_env == "TRAINING"))
 
     if standard_id:
         stmt = stmt.where(StudyMaterial.standard_id == standard_id)
@@ -95,6 +108,7 @@ async def list_study_materials(
             or_(
                 StudyMaterial.title.ilike(search_pattern),
                 StudyMaterial.description.ilike(search_pattern),
+                StudyMaterial.chapter_tag.ilike(search_pattern),
             )
         )
 
@@ -108,6 +122,7 @@ async def list_study_materials(
 
     items = []
     for sm, std_name, subj_name, div_name in rows:
+        has_binary = bool(sm.storage_path)
         items.append({
             "id": sm.id,
             "institution_id": sm.institution_id,
@@ -120,7 +135,13 @@ async def list_study_materials(
             "title": sm.title,
             "description": sm.description or "",
             "file_type": sm.file_type,
-            "file_url": sm.file_url,
+            "resource_kind": sm.resource_kind,
+            "file_url": f"/api/v1/library/items/{sm.id}/stream" if has_binary else sm.file_url,
+            "stream_url": f"/api/v1/library/items/{sm.id}/stream" if has_binary else sm.file_url,
+            "thumbnail_url": f"/api/v1/library/items/{sm.id}/thumbnail" if sm.thumbnail_path else None,
+            "page_count": sm.page_count,
+            "chapter_tag": sm.chapter_tag,
+            "exam_track": sm.exam_track,
             "file_size_bytes": sm.file_size_bytes,
             "created_at": sm.created_at.isoformat() if sm.created_at else None,
         })
@@ -138,22 +159,27 @@ async def get_study_materials_stats(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     institution_id: int = Depends(enforce_institution_access),
+    data_env: str = Depends(get_data_environment),
 ):
     """
     Get summary metrics for study materials in the active institution.
     """
-    total_stmt = select(func.count(StudyMaterial.id)).where(StudyMaterial.institution_id == institution_id)
+    base_cond = [StudyMaterial.institution_id == institution_id, StudyMaterial.status != "archived"]
+    if data_env in ("PRODUCTION", "TRAINING"):
+        base_cond.append(StudyMaterial.is_demo == (data_env == "TRAINING"))
+
+    total_stmt = select(func.count(StudyMaterial.id)).where(*base_cond)
     total_materials = (await db.execute(total_stmt)).scalar() or 0
 
-    stds_stmt = select(func.count(func.distinct(StudyMaterial.standard_id))).where(StudyMaterial.institution_id == institution_id)
+    stds_stmt = select(func.count(func.distinct(StudyMaterial.standard_id))).where(*base_cond)
     standards_covered = (await db.execute(stds_stmt)).scalar() or 0
 
-    subjs_stmt = select(func.count(func.distinct(StudyMaterial.subject_id))).where(StudyMaterial.institution_id == institution_id)
+    subjs_stmt = select(func.count(func.distinct(StudyMaterial.subject_id))).where(*base_cond)
     subjects_covered = (await db.execute(subjs_stmt)).scalar() or 0
 
     types_stmt = (
         select(StudyMaterial.file_type, func.count(StudyMaterial.id))
-        .where(StudyMaterial.institution_id == institution_id)
+        .where(*base_cond)
         .group_by(StudyMaterial.file_type)
     )
     type_counts = dict((await db.execute(types_stmt)).all())
@@ -177,6 +203,7 @@ async def create_study_material(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
     institution_id: int = Depends(enforce_institution_access),
+    data_env: str = Depends(get_data_environment),
 ):
     """
     Register a new study material or handbook. Requires authorized staff role.
@@ -187,37 +214,42 @@ async def create_study_material(
             detail="You do not have permission to upload or manage study materials.",
         )
 
-    # Validate standard exists and belongs to tenant
-    std_stmt = select(Standard).where(and_(Standard.id == payload.standard_id, Standard.institution_id == institution_id))
-    std = (await db.execute(std_stmt)).scalar_one_or_none()
-    if not std:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Specified Standard not found in this institution.")
+    std = None
+    if payload.standard_id:
+        std_stmt = select(Standard).where(and_(Standard.id == payload.standard_id, Standard.institution_id == institution_id))
+        std = (await db.execute(std_stmt)).scalar_one_or_none()
+        if not std:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Specified Standard not found in this institution.")
 
-    # Validate subject exists
-    subj_stmt = select(Subject).where(Subject.id == payload.subject_id)
-    subj = (await db.execute(subj_stmt)).scalar_one_or_none()
-    if not subj:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Specified Subject not found.")
+    subj = None
+    if payload.subject_id:
+        subj_stmt = select(Subject).where(Subject.id == payload.subject_id)
+        subj = (await db.execute(subj_stmt)).scalar_one_or_none()
+        if not subj:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Specified Subject not found.")
 
-    sm_id = (
-        await db.execute(
-            select(SubjectMapping.id).where(
-                SubjectMapping.legacy_subject_id == payload.subject_id
-            )
-        )
-    ).scalar_one_or_none()
+    subj_id, canon_id, sm_id = await resolve_subject_lineage(db, payload.subject_id, None, None)
+    is_demo_flag = data_env == "TRAINING"
 
     material = StudyMaterial(
         institution_id=institution_id,
         standard_id=payload.standard_id,
-        subject_id=payload.subject_id,
+        subject_id=subj_id,
+        canonical_subject_id=canon_id,
         subject_mapping_id=sm_id,
         division_id=payload.division_id,
+        uploaded_by_user_id=current_user.id,
         title=payload.title.strip(),
         description=payload.description.strip() if payload.description else None,
         file_type=payload.file_type.strip(),
+        resource_kind=infer_resource_kind("", "", payload.resource_kind, payload.file_type),
         file_url=payload.file_url.strip(),
         file_size_bytes=payload.file_size_bytes,
+        chapter_tag=payload.chapter_tag.strip() if payload.chapter_tag else None,
+        exam_track=payload.exam_track.strip() if payload.exam_track else None,
+        status="published",
+        is_demo=is_demo_flag,
+        data_environment="TRAINING" if is_demo_flag else "PRODUCTION",
     )
     db.add(material)
     await db.commit()
@@ -228,8 +260,8 @@ async def create_study_material(
         "message": f"Study material '{material.title}' uploaded successfully.",
         "id": material.id,
         "title": material.title,
-        "standard_name": std.name,
-        "subject_name": subj.name,
+        "standard_name": std.name if std else None,
+        "subject_name": subj.name if subj else None,
     }
 
 
@@ -258,7 +290,10 @@ async def update_study_material(
     if payload.standard_id is not None:
         material.standard_id = payload.standard_id
     if payload.subject_id is not None:
-        material.subject_id = payload.subject_id
+        subj_id, canon_id, sm_id = await resolve_subject_lineage(db, payload.subject_id, None, None)
+        material.subject_id = subj_id
+        material.canonical_subject_id = canon_id
+        material.subject_mapping_id = sm_id
     if payload.division_id is not None:
         material.division_id = payload.division_id
     if payload.title is not None:
@@ -267,10 +302,16 @@ async def update_study_material(
         material.description = payload.description.strip() if payload.description else None
     if payload.file_type is not None:
         material.file_type = payload.file_type.strip()
+    if payload.resource_kind is not None:
+        material.resource_kind = infer_resource_kind("", "", payload.resource_kind, material.file_type)
     if payload.file_url is not None:
         material.file_url = payload.file_url.strip()
     if payload.file_size_bytes is not None:
         material.file_size_bytes = payload.file_size_bytes
+    if payload.chapter_tag is not None:
+        material.chapter_tag = payload.chapter_tag.strip() or None
+    if payload.exam_track is not None:
+        material.exam_track = payload.exam_track.strip() or None
 
     await db.commit()
     await db.refresh(material)
@@ -291,9 +332,9 @@ async def delete_study_material(
     institution_id: int = Depends(enforce_institution_access),
 ):
     """
-    Delete a study material document. Requires admin or sysadmin role.
+    Delete a study material document and clean orphaned binary if unreferenced.
     """
-    if current_user.role not in {"superadmin", "super_admin", "admin", "sysadmin"}:
+    if current_user.role not in {"superadmin", "super_admin", "admin", "sysadmin", "principal"}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only institute administrators can delete study materials.",
@@ -305,8 +346,12 @@ async def delete_study_material(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Study material not found.")
 
     deleted_title = material.title
+    sha = material.sha256_checksum
+    sp = material.storage_path
+    tp = material.thumbnail_path
     await db.delete(material)
     await db.commit()
+    await cleanup_orphan_blob_if_unused(db, sha, sp, tp)
 
     return {
         "success": True,

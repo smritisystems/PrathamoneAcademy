@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-22
+ * @updated     2026-11-29
  *
  * @description Enterprise Study Materials & Digital Content management hub comprising 8 dedicated workspaces, live database persistence, and Rule 010 View-First governance.
  */
@@ -24,18 +24,20 @@ import {
   Clock, CheckCircle, ExternalLink, FileQuestion, BookMarked, Layers,
   Sparkles, Check, AlertCircle, X, GraduationCap, ChevronRight, Hash,
   Library, UploadCloud, Video, Settings, Save, Lock, LockOpen, Eye,
-  Printer, CheckCircle2, Shield, AlertTriangle, PlayCircle, FolderOpen
+  Printer, CheckCircle2, Shield, AlertTriangle, PlayCircle, FolderOpen,
+  BarChart3, ClipboardList, Users, Headphones
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
-import { studyMaterialsApi, standardsApi, subjectsApi, divisionsApi } from '../api/endpoints'
-import type { StudyMaterialItem, Standard, AcademicSubject as Subject, Division } from '../types'
+import { libraryApi, standardsApi, subjectsApi, divisionsApi } from '../api/endpoints'
+import type { StudyMaterialItem, Standard, AcademicSubject as Subject, Division, LibraryScopeEntry, LibraryPolicies } from '../types'
 import { useAuthStore } from '../store/authStore'
 import { useEditModeStore } from '../store/editModeStore'
 import { useEnvironmentStore } from '../store/environmentStore'
 import { EditModeBar, LockedButton, LockedIconButton, DeleteConfirmationModal, SortableHeader, TableSortSelect, TableSortOption, ContextualHelpButton } from '../components/common'
 import { useTableSort } from '../hooks/useTableSort'
 import Modal from '../components/Modal'
+import LibraryReaderModal from '../components/library/LibraryReaderModal'
 
 export type CoursesTab =
   | 'overview'
@@ -55,14 +57,14 @@ interface TabInfo {
 }
 
 const COURSES_TABS: TabInfo[] = [
-  { id: 'overview', label: 'Overview', route: '/courses/overview', icon: BookOpen },
-  { id: 'repository', label: 'Master Library', route: '/courses/repository', icon: Library },
-  { id: 'upload', label: 'Upload Content', route: '/courses/upload', icon: UploadCloud },
-  { id: 'notes', label: 'Chapter Notes', route: '/courses/notes', icon: FileText },
-  { id: 'question-banks', label: 'Question Banks', route: '/courses/question-banks', icon: FileQuestion },
-  { id: 'video-lectures', label: 'Video Lectures', route: '/courses/video-lectures', icon: Video },
-  { id: 'syllabi', label: 'Curriculum Syllabi', route: '/courses/syllabi', icon: Sparkles },
-  { id: 'settings', label: 'Storage Policies', route: '/courses/settings', icon: Settings },
+  { id: 'overview', label: 'Overview', route: '/library/overview', icon: BookOpen },
+  { id: 'repository', label: 'Master Library', route: '/library/repository', icon: Library },
+  { id: 'upload', label: 'Upload Content', route: '/library/upload', icon: UploadCloud },
+  { id: 'notes', label: 'Chapter Notes', route: '/library/notes', icon: FileText },
+  { id: 'question-banks', label: 'Question Banks & PYQs', route: '/library/question-banks', icon: FileQuestion },
+  { id: 'video-lectures', label: 'Video & Audio', route: '/library/video-lectures', icon: Video },
+  { id: 'syllabi', label: 'Playlists & Syllabi', route: '/library/syllabi', icon: Sparkles },
+  { id: 'settings', label: 'Storage Policies', route: '/library/settings', icon: Settings },
 ]
 
 interface ProgramItem {
@@ -142,15 +144,15 @@ function CoursesContent() {
   const editScope = 'academic:study_materials'
   const isEditMode = useEditModeStore((s) => !!s.scopes[editScope])
 
-  // Synchronize Tab with Route
+  // Synchronize Tab with Route (/library/* or /courses/*)
   const getTabFromPath = (path: string): CoursesTab => {
-    if (path.includes('/courses/repository')) return 'repository'
-    if (path.includes('/courses/upload')) return 'upload'
-    if (path.includes('/courses/notes')) return 'notes'
-    if (path.includes('/courses/question-banks')) return 'question-banks'
-    if (path.includes('/courses/video-lectures')) return 'video-lectures'
-    if (path.includes('/courses/syllabi')) return 'syllabi'
-    if (path.includes('/courses/settings')) return 'settings'
+    if (path.includes('/repository')) return 'repository'
+    if (path.includes('/upload')) return 'upload'
+    if (path.includes('/notes')) return 'notes'
+    if (path.includes('/question-banks')) return 'question-banks'
+    if (path.includes('/video-lectures')) return 'video-lectures'
+    if (path.includes('/syllabi')) return 'syllabi'
+    if (path.includes('/settings')) return 'settings'
     return 'overview'
   }
 
@@ -180,38 +182,54 @@ function CoursesContent() {
   const [editingMaterial, setEditingMaterial] = useState<StudyMaterialItem | null>(null)
   const [materialToDelete, setMaterialToDelete] = useState<StudyMaterialItem | null>(null)
   const [previewMaterial, setPreviewMaterial] = useState<StudyMaterialItem | null>(null)
+  const [engagementItemId, setEngagementItemId] = useState<number | null>(null)
+  const [homeworkAssignItem, setHomeworkAssignItem] = useState<StudyMaterialItem | null>(null)
+  const [hwDueDate, setHwDueDate] = useState<string>(() => new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10))
+  const [hwInstructions, setHwInstructions] = useState<string>('')
+  const [showCollectionModal, setShowCollectionModal] = useState<boolean>(false)
+  const [colTitle, setColTitle] = useState<string>('')
+  const [colType, setColType] = useState<string>('playlist')
+  const [colExamTrack, setColExamTrack] = useState<string>('')
 
   // Upload Form state
+  const [uploadMode, setUploadMode] = useState<'file' | 'link'>('file')
+  const [selectedUploadFile, setSelectedUploadFile] = useState<File | null>(null)
   const [formStandardId, setFormStandardId] = useState<number | ''>('')
   const [formSubjectId, setFormSubjectId] = useState<number | ''>('')
   const [formDivisionId, setFormDivisionId] = useState<number | ''>('')
   const [formTitle, setFormTitle] = useState('')
   const [formDescription, setFormDescription] = useState('')
   const [formFileType, setFormFileType] = useState('Notes')
+  const [formResourceKind, setFormResourceKind] = useState('notes')
+  const [formChapterTag, setFormChapterTag] = useState('')
+  const [formExamTrack, setFormExamTrack] = useState('')
+  const [formAllowDownload, setFormAllowDownload] = useState(true)
+  const [formExtraScopes, setFormExtraScopes] = useState<LibraryScopeEntry[]>([])
   const [formFileUrl, setFormFileUrl] = useState('')
   const [formFileSizeKB, setFormFileSizeKB] = useState<number>(1850)
 
-  // Settings State
+  // Persisted Institutional Settings State
   const [maxUploadSizeMB, setMaxUploadSizeMB] = useState<number>(50)
   const [allowOfflineDownload, setAllowOfflineDownload] = useState<boolean>(true)
   const [enableWatermarking, setEnableWatermarking] = useState<boolean>(true)
-  const [storageProvider, setStorageProvider] = useState<string>('gcs')
+  const [enableAnnotations, setEnableAnnotations] = useState<boolean>(true)
+  const [storageProvider, setStorageProvider] = useState<string>('local')
 
   // ─── Data Queries ───────────────────────────────────────────────────────────
 
-  // 1. Study Materials Stats
-  const { data: statsData } = useQuery({
-    queryKey: ['study-materials', 'stats', selectedInstitutionId],
-    queryFn: async () => (await studyMaterialsApi.getStats()).data,
-    staleTime: 5 * 60 * 1000,
+  // 1. Unified Digital Library Analytics Ribbon
+  const { data: libraryAnalytics } = useQuery({
+    queryKey: ['library', 'analytics', selectedInstitutionId],
+    queryFn: async () => (await libraryApi.getAnalyticsSummary()).data,
+    staleTime: 2 * 60 * 1000,
     placeholderData: (prev) => prev,
   })
 
-  // 2. Study Materials List
+  // 2. Unified Digital Library List
   const { data: materialsData, isLoading: isMaterialsLoading } = useQuery({
     queryKey: [
-      'study-materials',
-      'list',
+      'library',
+      'items',
       selectedInstitutionId,
       selectedStandardId,
       selectedSubjectId,
@@ -219,17 +237,47 @@ function CoursesContent() {
       searchQuery,
     ],
     queryFn: async () => {
-      const res = await studyMaterialsApi.list({
+      const res = await libraryApi.listItems({
         standard_id: selectedStandardId,
         subject_id: selectedSubjectId,
-        file_type: selectedFileType !== 'All' ? selectedFileType : undefined,
+        resource_kind: selectedFileType !== 'All' ? selectedFileType : undefined,
         search: searchQuery.trim() || undefined,
-        limit: 100,
+        limit: 120,
       })
       return res.data
     },
-    staleTime: 2 * 60 * 1000,
+    staleTime: 60 * 1000,
     placeholderData: (prev) => prev,
+  })
+
+  // 3. Curated Library Collections & Playlists
+  const { data: collectionsData } = useQuery({
+    queryKey: ['library', 'collections', selectedInstitutionId],
+    queryFn: async () => (await libraryApi.listCollections()).data,
+    staleTime: 2 * 60 * 1000,
+  })
+
+  // 4. Persisted Library Storage Policies (InstitutionSetting)
+  const { data: policiesData } = useQuery({
+    queryKey: ['library', 'policies', selectedInstitutionId],
+    queryFn: async () => (await libraryApi.getPolicies()).data.policies,
+    staleTime: 5 * 60 * 1000,
+  })
+
+  useEffect(() => {
+    if (policiesData) {
+      setMaxUploadSizeMB(policiesData.max_upload_mb ?? 50)
+      setAllowOfflineDownload(policiesData.allow_offline_download ?? true)
+      setEnableWatermarking(policiesData.enable_pdf_watermark ?? true)
+      setEnableAnnotations(policiesData.enable_student_annotations ?? true)
+    }
+  }, [policiesData])
+
+  // 5. Item Cohort Engagement Detail
+  const { data: engagementDetail, isLoading: loadingEngagement } = useQuery({
+    queryKey: ['library', 'engagement', engagementItemId],
+    queryFn: async () => (engagementItemId ? (await libraryApi.getItemEngagement(engagementItemId)).data : null),
+    enabled: Boolean(engagementItemId),
   })
 
   const MATERIAL_SORT_OPTIONS: TableSortOption[] = [
@@ -299,48 +347,156 @@ function CoursesContent() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      if (!formStandardId || !formSubjectId || !formTitle.trim()) {
-        throw new Error('Please fill all required fields: Standard, Subject, and Title.')
-      }
-      const payload = {
-        standard_id: Number(formStandardId),
-        subject_id: Number(formSubjectId),
-        division_id: formDivisionId ? Number(formDivisionId) : null,
-        title: formTitle.trim(),
-        description: formDescription.trim() || undefined,
-        file_type: formFileType,
-        file_url: formFileUrl.trim() || `/materials/${formTitle.toLowerCase().replace(/[^a-z0-9]/g, '_')}.pdf`,
-        file_size_bytes: Number(formFileSizeKB) * 1024,
+      if (!formTitle.trim()) {
+        throw new Error('Please enter a Resource Title.')
       }
 
       if (editingMaterial) {
-        return (await studyMaterialsApi.update(editingMaterial.id, payload)).data
-      } else {
-        return (await studyMaterialsApi.create(payload)).data
+        return (
+          await libraryApi.updateItem(editingMaterial.id, {
+            standard_id: formStandardId ? Number(formStandardId) : null,
+            subject_id: formSubjectId ? Number(formSubjectId) : null,
+            division_id: formDivisionId ? Number(formDivisionId) : null,
+            title: formTitle.trim(),
+            description: formDescription.trim() || undefined,
+            file_type: formFileType,
+            resource_kind: formResourceKind,
+            chapter_tag: formChapterTag.trim() || undefined,
+            exam_track: formExamTrack.trim() || undefined,
+            allow_download: formAllowDownload,
+            scopes: formExtraScopes,
+            ...(editingMaterial.has_binary ? {} : { file_url: formFileUrl.trim() || editingMaterial.file_url }),
+          })
+        ).data
       }
+
+      if (uploadMode === 'file' && selectedUploadFile) {
+        const fd = new FormData()
+        fd.append('file', selectedUploadFile)
+        fd.append('title', formTitle.trim())
+        if (formDescription.trim()) fd.append('description', formDescription.trim())
+        if (formStandardId) fd.append('standard_id', String(formStandardId))
+        if (formSubjectId) fd.append('subject_id', String(formSubjectId))
+        if (formDivisionId) fd.append('division_id', String(formDivisionId))
+        fd.append('file_type', formFileType)
+        fd.append('resource_kind', formResourceKind)
+        if (formChapterTag.trim()) fd.append('chapter_tag', formChapterTag.trim())
+        if (formExamTrack.trim()) fd.append('exam_track', formExamTrack.trim())
+        fd.append('allow_download', String(formAllowDownload))
+        if (formExtraScopes.length > 0) fd.append('scopes_json', JSON.stringify(formExtraScopes))
+        return (await libraryApi.uploadItem(fd)).data
+      }
+
+      if (!formFileUrl.trim()) {
+        throw new Error('Please select a file to upload or enter an external Resource URL.')
+      }
+      return (
+        await libraryApi.createLinkItem({
+          standard_id: formStandardId ? Number(formStandardId) : null,
+          subject_id: formSubjectId ? Number(formSubjectId) : null,
+          division_id: formDivisionId ? Number(formDivisionId) : null,
+          title: formTitle.trim(),
+          description: formDescription.trim() || undefined,
+          file_type: formFileType,
+          resource_kind: formResourceKind,
+          file_url: formFileUrl.trim(),
+          chapter_tag: formChapterTag.trim() || undefined,
+          exam_track: formExamTrack.trim() || undefined,
+          allow_download: formAllowDownload,
+          scopes: formExtraScopes,
+        })
+      ).data
     },
-    onSuccess: (data) => {
-      toast.success(data.message || 'Study material saved successfully!')
-      queryClient.invalidateQueries({ queryKey: ['study-materials'] })
+    onSuccess: () => {
+      toast.success('Digital Library resource saved cleanly!')
+      queryClient.invalidateQueries({ queryKey: ['library'] })
+      setSelectedUploadFile(null)
       handleCloseModal()
       if (activeTab === 'upload') {
-        navigate('/courses/repository')
+        navigate('/library/repository')
       }
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.detail || err.message || 'Failed to save study material')
+      toast.error(err.response?.data?.detail || err.message || 'Failed to save library item')
     },
   })
 
   const deleteMutation = useMutation({
-    mutationFn: async (id: number) => (await studyMaterialsApi.delete(id)).data,
+    mutationFn: async (id: number) => (await libraryApi.deleteItem(id)).data,
     onSuccess: (data) => {
-      toast.success(data.message || 'Study material deleted successfully.')
-      queryClient.invalidateQueries({ queryKey: ['study-materials'] })
+      toast.success(data.message || 'Resource deleted cleanly.')
+      queryClient.invalidateQueries({ queryKey: ['library'] })
       setMaterialToDelete(null)
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.detail || 'Failed to delete study material')
+      toast.error(err.response?.data?.detail || 'Failed to delete library item')
+    },
+  })
+
+  const savePoliciesMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await libraryApi.updatePolicies({
+          max_upload_mb: maxUploadSizeMB,
+          allow_offline_download: allowOfflineDownload,
+          enable_pdf_watermark: enableWatermarking,
+          enable_student_annotations: enableAnnotations,
+        })
+      ).data,
+    onSuccess: () => {
+      toast.success('Institutional Library Policies saved to database.')
+      queryClient.invalidateQueries({ queryKey: ['library', 'policies'] })
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.detail || 'Failed to save library policies')
+    },
+  })
+
+  const createCollectionMutation = useMutation({
+    mutationFn: async () =>
+      (
+        await libraryApi.createCollection({
+          title: colTitle.trim(),
+          collection_type: colType,
+          exam_track: colExamTrack.trim() || undefined,
+          standard_id: selectedStandardId,
+          subject_id: selectedSubjectId,
+        })
+      ).data,
+    onSuccess: () => {
+      toast.success('Curated playlist / syllabus pack created.')
+      setShowCollectionModal(false)
+      setColTitle('')
+      setColExamTrack('')
+      queryClient.invalidateQueries({ queryKey: ['library', 'collections'] })
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.detail || 'Failed to create playlist')
+    },
+  })
+
+  const assignHomeworkMutation = useMutation({
+    mutationFn: async () => {
+      if (!homeworkAssignItem) throw new Error('No resource selected')
+      const targetStd = homeworkAssignItem.standard_id || standards[0]?.id
+      if (!targetStd) throw new Error('Target Standard missing on item.')
+      return (
+        await libraryApi.assignReadingHomework(homeworkAssignItem.id, {
+          standard_id: Number(targetStd),
+          subject_id: homeworkAssignItem.subject_id || subjects[0]?.id,
+          division_id: homeworkAssignItem.division_id,
+          due_date: hwDueDate,
+          instructions: hwInstructions.trim() || undefined,
+        })
+      ).data
+    },
+    onSuccess: (res) => {
+      toast.success(`Reading Homework ${res.assignment_code} assigned cleanly!`)
+      setHomeworkAssignItem(null)
+      setHwInstructions('')
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.detail || err.message || 'Failed to assign reading homework')
     },
   })
 
@@ -348,16 +504,23 @@ function CoursesContent() {
 
   const handleOpenAdd = () => {
     if (!isEditMode) {
-      toast.error('Locked in View Mode: Enable Edit Mode above to upload or manage study materials.')
+      toast.error('Locked in View Mode: Enable Edit Mode above to upload or manage library content.')
       return
     }
     setEditingMaterial(null)
+    setUploadMode('file')
+    setSelectedUploadFile(null)
     setFormStandardId(standards[0]?.id || '')
     setFormSubjectId(subjects[0]?.id || '')
     setFormDivisionId('')
     setFormTitle('')
     setFormDescription('')
     setFormFileType('Notes')
+    setFormResourceKind('notes')
+    setFormChapterTag('')
+    setFormExamTrack('')
+    setFormAllowDownload(true)
+    setFormExtraScopes([])
     setFormFileUrl('')
     setFormFileSizeKB(1850)
     setIsModalOpen(true)
@@ -365,19 +528,34 @@ function CoursesContent() {
 
   const handleOpenEdit = (material: StudyMaterialItem) => {
     if (!isEditMode) {
-      toast.error('Locked in View Mode: Enable Edit Mode above to edit study materials.')
+      toast.error('Locked in View Mode: Enable Edit Mode above to edit library content.')
       return
     }
     setEditingMaterial(material)
+    setUploadMode(material.has_binary ? 'file' : 'link')
+    setSelectedUploadFile(null)
     setFormStandardId(material.standard_id || '')
     setFormSubjectId(material.subject_id || '')
     setFormDivisionId(material.division_id || '')
     setFormTitle(material.title)
     setFormDescription(material.description || '')
     setFormFileType(material.file_type || 'Notes')
+    setFormResourceKind(material.resource_kind || 'notes')
+    setFormChapterTag(material.chapter_tag || '')
+    setFormExamTrack(material.exam_track || '')
+    setFormAllowDownload(material.allow_download ?? true)
+    setFormExtraScopes(material.scopes || [])
     setFormFileUrl(material.file_url)
     setFormFileSizeKB(Math.round(material.file_size_bytes / 1024) || 1500)
     setIsModalOpen(true)
+  }
+
+  const toggleExtraScopeStandard = (stdId: number) => {
+    setFormExtraScopes((prev) => {
+      const exists = prev.some((s) => s.standard_id === stdId && !s.division_id)
+      if (exists) return prev.filter((s) => !(s.standard_id === stdId && !s.division_id))
+      return [...prev, { standard_id: stdId }]
+    })
   }
 
   const handleCloseModal = () => {
@@ -414,12 +592,18 @@ function CoursesContent() {
 
   // Filtered materials by type for specialized views
   const notesMaterials = useMemo(
-    () => materialsData?.items?.filter((m) => m.file_type === 'Notes' || m.file_type === 'Revision') ?? [],
+    () =>
+      materialsData?.items?.filter(
+        (m) => ['notes', 'ebook', 'syllabus', 'slides'].includes((m.resource_kind || '').toLowerCase()) || m.file_type === 'Notes' || m.file_type === 'Revision',
+      ) ?? [],
     [materialsData?.items]
   )
 
   const questionBankMaterials = useMemo(
-    () => materialsData?.items?.filter((m) => m.file_type === 'Question Bank' || m.file_type === 'Assignment') ?? [],
+    () =>
+      materialsData?.items?.filter(
+        (m) => (m.resource_kind || '').toLowerCase() === 'pyq' || m.file_type === 'Question Bank' || m.file_type === 'Assignment',
+      ) ?? [],
     [materialsData?.items]
   )
 
@@ -427,6 +611,7 @@ function CoursesContent() {
     () =>
       materialsData?.items?.filter(
         (m) =>
+          ['video', 'audio', 'eduboard_recording'].includes((m.resource_kind || '').toLowerCase()) ||
           m.file_type === 'Video' ||
           m.file_type === 'Lecture Recording' ||
           m.file_type === 'Video Lecture' ||
@@ -460,62 +645,62 @@ function CoursesContent() {
     }
   > = {
     overview: {
-      title: 'Study Materials & Digital Content Overview',
-      subtitle: 'Comprehensive coaching notes, question banks, formula books, video links, and academic streams.',
-      primaryActionLabel: 'Upload Content',
+      title: 'Digital Library & Study Materials',
+      subtitle: 'Unified eBooks, chapter notes, PYQs, lecture streams, curated playlists, and batch read analytics.',
+      primaryActionLabel: 'Upload Resource',
       primaryActionIcon: UploadCloud,
-      primaryActionTarget: '/courses/upload',
+      primaryActionTarget: '/library/upload',
       requiresEditMode: true,
     },
     repository: {
-      title: 'Master Content Library & Subject Explorer',
-      subtitle: 'Searchable repository across all standards, subjects, and academic divisions with direct preview and downloads.',
-      primaryActionLabel: 'Upload Content',
+      title: 'Master Library Explorer',
+      subtitle: 'Full-text searchable repository with multi-batch mapping, PDF reader, and cohort telemetry.',
+      primaryActionLabel: 'Upload Resource',
       primaryActionIcon: UploadCloud,
-      primaryActionTarget: '/courses/upload',
+      primaryActionTarget: '/library/upload',
       requiresEditMode: true,
     },
     upload: {
-      title: 'Digital Content Upload & File Registration',
-      subtitle: 'Upload and publish syllabus handouts, practice problem sheets, formula books, and video references.',
-      primaryActionLabel: 'Submit Content Upload',
+      title: 'Upload & Multi-Batch Mapping',
+      subtitle: 'Upload PDFs, videos, or audio once and share across multiple standards/batches (Rule 011).',
+      primaryActionLabel: 'Publish to Library',
       primaryActionIcon: CheckCircle2,
       requiresEditMode: true,
     },
     notes: {
-      title: 'Chapter Notes, Theory Handouts & Study Guides',
-      subtitle: 'Standard-wise comprehensive theory booklets, classroom handouts, and concise revision notes.',
-      primaryActionLabel: 'Upload New Notes',
+      title: 'eBooks, Chapter Notes & Formula Guides',
+      subtitle: 'Interactive PDF reader with page resume sync, bookmarks, and personal study highlights.',
+      primaryActionLabel: 'Upload Notes',
       primaryActionIcon: UploadCloud,
-      primaryActionTarget: '/courses/upload',
+      primaryActionTarget: '/library/upload',
       requiresEditMode: true,
     },
     'question-banks': {
-      title: 'Question Banks, DPPs & Model Test Papers',
-      subtitle: 'Daily Practice Problems (DPP), previous years questions (PYQ), and exam readiness practice packs.',
-      primaryActionLabel: 'Upload Question Bank',
+      title: 'Question Banks, DPPs & PYQ Archives',
+      subtitle: 'Exam-track Previous Year Questions synced seamlessly with Examinations Question Papers.',
+      primaryActionLabel: 'Upload PYQ / Bank',
       primaryActionIcon: UploadCloud,
-      primaryActionTarget: '/courses/upload',
+      primaryActionTarget: '/library/upload',
       requiresEditMode: true,
     },
     'video-lectures': {
-      title: 'Recorded Lectures & Video Stream Centre',
-      subtitle: 'Faculty recorded classroom sessions, video walkthroughs, and animated topic explanations.',
-      primaryActionLabel: 'Register Video Lecture',
+      title: 'Recorded Lectures & Audio Revision',
+      subtitle: 'HTTP 206 seekable video/audio streams and published EduBoard classroom sessions.',
+      primaryActionLabel: 'Register Lecture',
       primaryActionIcon: Video,
-      primaryActionTarget: '/courses/upload',
+      primaryActionTarget: '/library/upload',
       requiresEditMode: true,
     },
     syllabi: {
-      title: 'Curriculum Syllabi & Academic Streams',
-      subtitle: 'Structured multi-year coaching tracks covering CBSE, State Boards, IIT-JEE, and NEET-UG curriculums.',
-      primaryActionLabel: 'Add Curriculum Stream',
+      title: 'Curated Playlists & Curriculum Syllabi',
+      subtitle: 'Sequenced chapter packs combining slides, videos, practice sheets, and test blueprints.',
+      primaryActionLabel: 'Create Playlist / Pack',
       primaryActionIcon: Sparkles,
       requiresEditMode: true,
     },
     settings: {
-      title: 'Storage Policies, File Formats & Quotas',
-      subtitle: 'Institute cloud storage configuration, download restrictions, watermarking, and max file limits.',
+      title: 'Storage, Offline & Watermark Policies',
+      subtitle: 'Persisted institute governance for upload limits, PDF student watermarks, and offline caching.',
       primaryActionLabel: 'Save Storage Policies',
       primaryActionIcon: Save,
       requiresEditMode: true,
@@ -525,10 +710,10 @@ function CoursesContent() {
   const currentTabInfo = tabMetadata[activeTab]
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* ─── Training Mode Notice ───────────────────────────────────────────── */}
       {isTrainingMode && (
-        <div className="flex items-center gap-3 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 text-xs font-semibold shadow-xs">
+        <div className="flex items-center gap-3 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 text-xs font-semibold shadow-xs">
           <AlertCircle className="w-4 h-4 text-amber-600 flex-shrink-0" />
           <div className="flex-1">
             <span className="font-bold uppercase tracking-wider mr-2 text-amber-800">Training Mode Active:</span>
@@ -538,33 +723,33 @@ function CoursesContent() {
       )}
 
       {/* ─── Global View-First & Scoped Edit Mode Governance Bar ──────────── */}
-      <EditModeBar scope={editScope} title="Study Materials & Digital Content Catalog" />
+      <EditModeBar scope={editScope} title="Digital Library & Study Materials" />
 
-      {/* ─── Workspace Header ──────────────────────────────────────────────── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-600 to-blue-700 text-white flex items-center justify-center shadow-md shadow-indigo-100 flex-shrink-0">
-            <BookOpen className="w-6 h-6" />
+      {/* ─── Compact Rule 014 Workspace Command Deck (<=72px) ──────────────── */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white px-4 py-3 rounded-2xl border border-slate-200/80 shadow-2xs">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-blue-700 text-white flex items-center justify-center shadow-sm flex-shrink-0">
+            <BookOpen className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-xl md:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
+            <h1 className="text-base md:text-lg font-black text-slate-900 tracking-tight leading-tight">
               {currentTabInfo.title}
             </h1>
-            <p className="text-xs md:text-sm text-slate-500 font-medium mt-0.5">
+            <p className="text-xs text-slate-500 font-medium leading-tight mt-0.5">
               {currentTabInfo.subtitle}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <ContextualHelpButton moduleKey="courses" variant="pill" label="Courses Help" />
+        <div className="flex items-center gap-2 flex-wrap">
+          <ContextualHelpButton moduleKey="courses" variant="pill" label="Library Help" />
           {currentTabInfo.primaryActionLabel && (
             <>
               {currentTabInfo.requiresEditMode && !isEditMode ? (
                 <button
                   type="button"
                   onClick={() => toast.error('Locked in View Mode: Enable Edit Mode above to perform this action.')}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed transition-colors"
                   title="Locked in View Mode: Enable Edit Mode above to perform this action"
                 >
                   <Lock className="w-3.5 h-3.5 text-slate-400" />
@@ -579,12 +764,14 @@ function CoursesContent() {
                     } else if (activeTab === 'upload') {
                       saveMutation.mutate()
                     } else if (activeTab === 'settings') {
-                      toast.success('Storage policies saved successfully.')
+                      savePoliciesMutation.mutate()
+                    } else if (activeTab === 'syllabi') {
+                      setShowCollectionModal(true)
                     } else {
                       handleOpenAdd()
                     }
                   }}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-primary-600 hover:bg-primary-700 text-white shadow-xs transition-all active:scale-95"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-primary-600 hover:bg-primary-700 text-white shadow-xs transition-all active:scale-95"
                 >
                   {currentTabInfo.primaryActionIcon && (
                     <currentTabInfo.primaryActionIcon className="w-3.5 h-3.5" />
@@ -597,12 +784,40 @@ function CoursesContent() {
 
           <Link
             to="/academic"
-            className="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/90 text-xs font-semibold rounded-xl transition-colors shadow-2xs"
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200/90 text-xs font-semibold rounded-xl transition-colors"
           >
             <Layers className="w-3.5 h-3.5 text-slate-500" />
             <span>Academic Structure</span>
           </Link>
         </div>
+      </div>
+
+      {/* ─── Single-Surface Telemetry KPI Ribbon (Rule 014 <=44px) ────────────── */}
+      <div className="h-11 px-4 rounded-xl bg-white border border-slate-200/80 shadow-2xs flex items-center justify-between gap-4 overflow-x-auto text-xs">
+        <div className="flex items-center gap-5 whitespace-nowrap">
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-500 font-medium">Total Resources:</span>
+            <span className="font-mono font-bold text-slate-900">{libraryAnalytics?.total_items ?? materialsData?.total ?? 0}</span>
+          </div>
+          <span className="w-px h-4 bg-slate-200" />
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-500 font-medium">Curated Packs:</span>
+            <span className="font-mono font-bold text-indigo-700">{libraryAnalytics?.total_collections ?? collectionsData?.collections?.length ?? 0}</span>
+          </div>
+          <span className="w-px h-4 bg-slate-200" />
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-500 font-medium">Cohort Read Avg:</span>
+            <span className="font-mono font-bold text-emerald-700">{libraryAnalytics?.avg_completion_pct ?? 0}%</span>
+          </div>
+          <span className="w-px h-4 bg-slate-200" />
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-500 font-medium">Deduplicated Storage:</span>
+            <span className="font-mono font-bold text-amber-700">{formatBytes(libraryAnalytics?.storage_used_bytes ?? 0)}</span>
+          </div>
+        </div>
+        <span className="text-[10px] font-mono font-semibold text-slate-400 hidden sm:inline">
+          PRATHAM_DATA_ROOT · {enableWatermarking ? 'WATERMARK ON' : 'WATERMARK OFF'}
+        </span>
       </div>
 
       {/* ─── 8 Dedicated Submenu Workspace Navigation Tabs ─────────────────── */}
@@ -634,62 +849,11 @@ function CoursesContent() {
 
       {/* ─── TAB 1: OVERVIEW & DASHBOARD ────────────────────────────────────── */}
       {activeTab === 'overview' && (
-        <div className="space-y-6 animate-fade-in">
-          {/* 6 Metric KPI Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-            <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-2xs">
-              <span className="text-xs font-semibold text-slate-500 block">Total Materials</span>
-              <span className="text-2xl font-black text-slate-900 mt-1 block">
-                {statsData?.total_materials ?? materialsData?.total ?? 0}
-              </span>
-              <span className="text-[10px] text-slate-400 mt-0.5 block">Active files</span>
-            </div>
-
-            <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-2xs">
-              <span className="text-xs font-semibold text-slate-500 block">Standards</span>
-              <span className="text-2xl font-black text-primary-700 mt-1 block">
-                {statsData?.standards_covered ?? standards.length ?? 0}
-              </span>
-              <span className="text-[10px] text-slate-400 mt-0.5 block">Classes covered</span>
-            </div>
-
-            <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-2xs">
-              <span className="text-xs font-semibold text-slate-500 block">Subjects</span>
-              <span className="text-2xl font-black text-indigo-700 mt-1 block">
-                {statsData?.subjects_covered ?? subjects.length ?? 0}
-              </span>
-              <span className="text-[10px] text-slate-400 mt-0.5 block">Academic subjects</span>
-            </div>
-
-            <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-2xs">
-              <span className="text-xs font-semibold text-slate-500 block">Question Banks</span>
-              <span className="text-2xl font-black text-amber-700 mt-1 block">
-                {statsData?.question_banks ?? questionBankMaterials.length}
-              </span>
-              <span className="text-[10px] text-slate-400 mt-0.5 block">DPPs & Test papers</span>
-            </div>
-
-            <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-2xs">
-              <span className="text-xs font-semibold text-slate-500 block">Formula Handbooks</span>
-              <span className="text-2xl font-black text-purple-700 mt-1 block">
-                {statsData?.formula_sheets ?? 0}
-              </span>
-              <span className="text-[10px] text-slate-400 mt-0.5 block">Cheat sheets</span>
-            </div>
-
-            <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-2xs">
-              <span className="text-xs font-semibold text-slate-500 block">Academic Streams</span>
-              <span className="text-2xl font-black text-emerald-700 mt-1 block">
-                {COACHING_PROGRAMS.length}
-              </span>
-              <span className="text-[10px] text-slate-400 mt-0.5 block">Structured courses</span>
-            </div>
-          </div>
-
+        <div className="space-y-4 animate-fade-in">
           {/* Quick Access Workspace Cards */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div
-              onClick={() => handleTabChange('repository', '/courses/repository')}
+              onClick={() => handleTabChange('repository', '/library/repository')}
               className="bg-white p-4 rounded-xl border border-slate-200 hover:border-primary-400 shadow-2xs transition-all cursor-pointer group hover:shadow-sm"
             >
               <div className="flex items-center gap-3">
@@ -698,13 +862,13 @@ function CoursesContent() {
                 </div>
                 <div>
                   <h3 className="text-xs font-bold text-slate-800">Master Library</h3>
-                  <p className="text-[11px] text-slate-500">Filter, browse & search content</p>
+                  <p className="text-[11px] text-slate-500">Full-text search & PDF reader</p>
                 </div>
               </div>
             </div>
 
             <div
-              onClick={() => handleTabChange('upload', '/courses/upload')}
+              onClick={() => handleTabChange('upload', '/library/upload')}
               className="bg-white p-4 rounded-xl border border-slate-200 hover:border-primary-400 shadow-2xs transition-all cursor-pointer group hover:shadow-sm"
             >
               <div className="flex items-center gap-3">
@@ -713,13 +877,13 @@ function CoursesContent() {
                 </div>
                 <div>
                   <h3 className="text-xs font-bold text-slate-800">Upload Content</h3>
-                  <p className="text-[11px] text-slate-500">Register new files & notes</p>
+                  <p className="text-[11px] text-slate-500">Upload once, map multi-batch</p>
                 </div>
               </div>
             </div>
 
             <div
-              onClick={() => handleTabChange('question-banks', '/courses/question-banks')}
+              onClick={() => handleTabChange('question-banks', '/library/question-banks')}
               className="bg-white p-4 rounded-xl border border-slate-200 hover:border-primary-400 shadow-2xs transition-all cursor-pointer group hover:shadow-sm"
             >
               <div className="flex items-center gap-3">
@@ -727,23 +891,23 @@ function CoursesContent() {
                   <FileQuestion className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-xs font-bold text-slate-800">Question Banks</h3>
-                  <p className="text-[11px] text-slate-500">DPPs & exam test papers</p>
+                  <h3 className="text-xs font-bold text-slate-800">Question Banks & PYQs</h3>
+                  <p className="text-[11px] text-slate-500">Synced with Examinations</p>
                 </div>
               </div>
             </div>
 
             <div
-              onClick={() => handleTabChange('settings', '/courses/settings')}
+              onClick={() => handleTabChange('syllabi', '/library/syllabi')}
               className="bg-white p-4 rounded-xl border border-slate-200 hover:border-primary-400 shadow-2xs transition-all cursor-pointer group hover:shadow-sm"
             >
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-lg bg-purple-50 text-purple-600 flex items-center justify-center group-hover:bg-purple-600 group-hover:text-white transition-colors">
-                  <Settings className="w-5 h-5" />
+                  <Sparkles className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-xs font-bold text-slate-800">Storage Policies</h3>
-                  <p className="text-[11px] text-slate-500">Limits, formats & rules</p>
+                  <h3 className="text-xs font-bold text-slate-800">Curated Playlists</h3>
+                  <p className="text-[11px] text-slate-500">Sequenced chapter packs</p>
                 </div>
               </div>
             </div>
@@ -1027,30 +1191,36 @@ function CoursesContent() {
                       <td className="py-3 px-4 font-mono text-slate-600">{formatBytes(mat.file_size_bytes)}</td>
                       <td className="py-3 px-4 text-slate-500">{new Date(mat.created_at).toLocaleDateString()}</td>
                       <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1">
                           <button
                             type="button"
                             onClick={() => setPreviewMaterial(mat)}
                             className="p-1.5 rounded-lg text-primary-600 hover:bg-primary-50 transition"
-                            title="Preview Content"
+                            title="Open In-App Reader"
                           >
                             <Eye className="w-4 h-4" />
                           </button>
-                          <a
-                            href={mat.file_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 transition"
-                            title="Open Link"
+                          <button
+                            type="button"
+                            onClick={() => setEngagementItemId(mat.id)}
+                            className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50 transition"
+                            title="Cohort Read Analytics"
                           >
-                            <ExternalLink className="w-4 h-4" />
-                          </a>
+                            <BarChart3 className="w-4 h-4" />
+                          </button>
+                          <LockedIconButton
+                            isEditMode={isEditMode}
+                            onClick={() => setHomeworkAssignItem(mat)}
+                            icon={ClipboardList}
+                            title="Assign Reading Homework"
+                            className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                          />
 
                           <LockedIconButton
                             isEditMode={isEditMode}
                             onClick={() => handleOpenEdit(mat)}
                             icon={Edit}
-                            title="Edit Material"
+                            title="Edit Material & Multi-Scopes"
                             className="p-1.5 text-slate-500 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
                           />
 
@@ -1198,31 +1368,159 @@ function CoursesContent() {
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="md:col-span-2">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Resource URL / File Path</label>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Library Resource Kind</label>
+                    <select
+                      disabled={!isEditMode}
+                      value={formResourceKind}
+                      onChange={(e) => setFormResourceKind(e.target.value)}
+                      className="input text-xs"
+                    >
+                      <option value="notes">Chapter Notes</option>
+                      <option value="ebook">Textbook / eBook</option>
+                      <option value="pyq">PYQ / Question Paper</option>
+                      <option value="slides">Slides / Presentation</option>
+                      <option value="video">Video Lecture</option>
+                      <option value="audio">Audio Revision</option>
+                      <option value="syllabus">Curriculum Syllabus</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Chapter / Unit Tag</label>
                     <input
                       type="text"
                       disabled={!isEditMode}
-                      value={formFileUrl}
-                      onChange={(e) => setFormFileUrl(e.target.value)}
-                      className="input text-xs font-mono"
-                      placeholder="e.g. /materials/physics_ch3_handout.pdf or https://drive.google.com/..."
+                      value={formChapterTag}
+                      onChange={(e) => setFormChapterTag(e.target.value)}
+                      className="input text-xs"
+                      placeholder="e.g. Ch.3 Electrostatics"
                     />
                   </div>
-
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">File Size (KB)</label>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Exam Track</label>
                     <input
-                      type="number"
+                      type="text"
                       disabled={!isEditMode}
-                      value={formFileSizeKB}
-                      onChange={(e) => setFormFileSizeKB(Number(e.target.value))}
-                      className="input text-xs font-mono"
-                      min={10}
-                      max={102400}
+                      value={formExamTrack}
+                      onChange={(e) => setFormExamTrack(e.target.value)}
+                      className="input text-xs"
+                      placeholder="e.g. JEE Main / NEET / HSC"
                     />
                   </div>
                 </div>
+
+                {/* Upload Mode Switcher: Binary File Upload vs External Link */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-1.5 bg-white p-1 rounded-lg border border-slate-200 text-xs font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setUploadMode('file')}
+                        className={`px-3 py-1 rounded-md transition ${uploadMode === 'file' ? 'bg-primary-600 text-white' : 'text-slate-600'}`}
+                      >
+                        Upload File (PDF / Video / Audio)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUploadMode('link')}
+                        className={`px-3 py-1 rounded-md transition ${uploadMode === 'link' ? 'bg-primary-600 text-white' : 'text-slate-600'}`}
+                      >
+                        External Resource URL
+                      </button>
+                    </div>
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        disabled={!isEditMode}
+                        checked={formAllowDownload}
+                        onChange={(e) => setFormAllowDownload(e.target.checked)}
+                      />
+                      <span>Allow Student Offline Download</span>
+                    </label>
+                  </div>
+
+                  {uploadMode === 'file' ? (
+                    <div>
+                      <input
+                        type="file"
+                        disabled={!isEditMode}
+                        accept=".pdf,.mp4,.webm,.mp3,.m4a,.wav,.png,.jpg,.jpeg,.ppt,.pptx,.doc,.docx"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] || null
+                          setSelectedUploadFile(f)
+                          if (f && !formTitle.trim()) {
+                            setFormTitle(f.name.replace(/\.[^.]+$/, ''))
+                          }
+                        }}
+                        className="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-primary-50 file:text-primary-700 hover:file:bg-primary-100"
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        {selectedUploadFile
+                          ? `Selected: ${selectedUploadFile.name} (${(selectedUploadFile.size / 1024 / 1024).toFixed(2)} MB) — SHA-256 deduplicated into PRATHAM_DATA_ROOT`
+                          : `Max configured upload size: ${maxUploadSizeMB} MB · Auto cover thumbnail & PDF full-text search`}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="md:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Resource URL</label>
+                        <input
+                          type="text"
+                          disabled={!isEditMode}
+                          value={formFileUrl}
+                          onChange={(e) => setFormFileUrl(e.target.value)}
+                          className="input text-xs font-mono"
+                          placeholder="e.g. https://cdn.example.com/physics_ch3_handout.pdf"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">Estimated Size (KB)</label>
+                        <input
+                          type="number"
+                          disabled={!isEditMode}
+                          value={formFileSizeKB}
+                          onChange={(e) => setFormFileSizeKB(Number(e.target.value))}
+                          className="input text-xs font-mono"
+                          min={10}
+                          max={102400}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Rule 011 Multi-Standard / Cross-Batch Mapping */}
+                {standards.length > 0 && (
+                  <div className="p-3 rounded-xl bg-indigo-50/40 border border-indigo-200/60 space-y-2">
+                    <span className="block text-[11px] font-bold text-indigo-900">
+                      Also Map to Additional Standards (Rule 011 Zero-Duplicate Sharing)
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {standards
+                        .filter((s: Standard) => s.id !== formStandardId)
+                        .map((s: Standard) => {
+                          const checked = formExtraScopes.some((sc) => sc.standard_id === s.id)
+                          return (
+                            <label
+                              key={s.id}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                checked ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="hidden"
+                                disabled={!isEditMode}
+                                checked={checked}
+                                onChange={() => toggleExtraScopeStandard(s.id)}
+                              />
+                              <span>{s.name}</span>
+                            </label>
+                          )
+                        })}
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Description & Key Topics Covered</label>
@@ -1527,10 +1825,98 @@ function CoursesContent() {
         </div>
       )}
 
-      {/* ─── TAB 7: CURRICULUM SYLLABI & ACADEMIC STREAMS ────────────────────── */}
+      {/* ─── TAB 7: CURATED PLAYLISTS & SYLLABUS PACKS ────────────────────────── */}
       {activeTab === 'syllabi' && (
-        <div className="space-y-4 animate-fade-in">
-          {/* Category Filter */}
+        <div className="space-y-5 animate-fade-in">
+          <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-800">Curated Chapter Playlists & PYQ Bundles</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Database-persisted sequences grouping eBooks, videos, notes, and practice tests per batch
+              </p>
+            </div>
+            <LockedButton
+              isEditMode={isEditMode}
+              onClick={() => setShowCollectionModal(true)}
+              icon={Plus}
+              className="btn-primary text-xs py-1.5 px-3 rounded-xl inline-flex items-center gap-1.5 font-bold"
+            >
+              <span>Create Playlist / Pack</span>
+            </LockedButton>
+          </div>
+
+          {(collectionsData?.collections?.length || 0) > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {collectionsData?.collections.map((col) => (
+                <div key={col.id} className="bg-white p-4 rounded-2xl border border-indigo-200/70 shadow-2xs space-y-3 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold uppercase">
+                        {col.collection_type}
+                      </span>
+                      <span className="font-mono text-slate-500">{col.item_count} item(s)</span>
+                    </div>
+                    <h4 className="text-sm font-black text-slate-900 mt-2">{col.title}</h4>
+                    {col.description && <p className="text-xs text-slate-500 mt-1">{col.description}</p>}
+                  </div>
+                  <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                    {col.items.map((ci) => (
+                      <div key={ci.id} className="flex items-center justify-between gap-2 text-xs bg-slate-50 px-2.5 py-1.5 rounded-lg">
+                        <span className="truncate font-medium text-slate-700">
+                          {ci.sequence_order}. {ci.title}
+                        </span>
+                        <div className="flex items-center gap-1.5 flex-shrink-0">
+                          <span className="text-[10px] font-mono uppercase text-slate-400">{ci.resource_kind}</span>
+                          {isEditMode && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await libraryApi.removeCollectionItem(col.id, ci.material_id)
+                                queryClient.invalidateQueries({ queryKey: ['library', 'collections'] })
+                                toast.success('Removed from playlist')
+                              }}
+                              className="text-slate-400 hover:text-rose-600"
+                              title="Remove from playlist"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                    {isEditMode && (materialsData?.items?.length || 0) > 0 && (
+                      <select
+                        defaultValue=""
+                        onChange={async (e) => {
+                          const matId = Number(e.target.value)
+                          if (!matId) return
+                          await libraryApi.addCollectionItem(col.id, {
+                            material_id: matId,
+                            sequence_order: col.items.length + 1,
+                          })
+                          e.target.value = ''
+                          queryClient.invalidateQueries({ queryKey: ['library', 'collections'] })
+                          toast.success('Added resource to playlist')
+                        }}
+                        className="w-full mt-1 px-2 py-1 rounded-lg border border-dashed border-indigo-300 bg-indigo-50/40 text-[11px] font-semibold text-indigo-700"
+                      >
+                        <option value="">+ Add resource to playlist...</option>
+                        {materialsData?.items
+                          .filter((m) => !col.items.some((ci) => ci.material_id === m.id))
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.title} ({m.resource_kind || m.file_type})
+                            </option>
+                          ))}
+                      </select>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Category Filter for Coaching Syllabus Tracks */}
           <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-2xs flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-bold text-slate-800">Institute Academic Curriculum Streams</h3>
@@ -1675,9 +2061,25 @@ function CoursesContent() {
                     className="checkbox"
                   />
                   <div>
-                    <p className="text-xs font-bold text-slate-800">Allow Offline Document Downloads</p>
+                    <p className="text-xs font-bold text-slate-800">Allow Offline Document Downloads (IndexedDB Study Packs)</p>
                     <p className="text-[11px] text-slate-500">
-                      Enable enrolled students to download PDF booklets for offline viewing on mobile devices.
+                      Enable enrolled students to save PDFs/notes into scoped offline packs (automatically purged on logout).
+                    </p>
+                  </div>
+                </label>
+
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={!isEditMode}
+                    checked={enableAnnotations}
+                    onChange={(e) => setEnableAnnotations(e.target.checked)}
+                    className="checkbox"
+                  />
+                  <div>
+                    <p className="text-xs font-bold text-slate-800">Enable Student Notes & Bookmarks in Reader</p>
+                    <p className="text-[11px] text-slate-500">
+                      Allow students to attach personal revision notes and page bookmarks inside Digital Library Reader.
                     </p>
                   </div>
                 </label>
@@ -1689,11 +2091,12 @@ function CoursesContent() {
             {isEditMode ? (
               <button
                 type="button"
-                onClick={() => toast.success('Storage and content policies saved successfully.')}
+                disabled={savePoliciesMutation.isPending}
+                onClick={() => savePoliciesMutation.mutate()}
                 className="btn-primary flex items-center gap-2 px-5 py-2.5 text-xs font-bold rounded-xl shadow-xs"
               >
                 <Save className="w-4 h-4" />
-                <span>Save Storage Policies</span>
+                <span>{savePoliciesMutation.isPending ? 'Saving...' : 'Save Storage Policies'}</span>
               </button>
             ) : (
               <button
@@ -1789,44 +2192,94 @@ function CoursesContent() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Resource Type</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Resource Kind</label>
                 <select
-                  value={formFileType}
-                  onChange={(e) => setFormFileType(e.target.value)}
+                  value={formResourceKind}
+                  onChange={(e) => setFormResourceKind(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 outline-hidden focus:ring-2 focus:ring-primary-500"
                 >
-                  <option value="Notes">Chapter Notes</option>
-                  <option value="Question Bank">Question Bank / DPP</option>
-                  <option value="Formula Sheet">Formula Sheet</option>
-                  <option value="Assignment">Assignment</option>
-                  <option value="Revision">Revision Pack</option>
-                  <option value="Video Lecture">Video Lecture</option>
-                  <option value="Syllabus">Curriculum Syllabus</option>
+                  <option value="notes">Chapter Notes</option>
+                  <option value="ebook">Textbook / eBook</option>
+                  <option value="pyq">PYQ / Question Bank</option>
+                  <option value="slides">Slides / PPT</option>
+                  <option value="video">Video Lecture</option>
+                  <option value="audio">Audio Revision</option>
+                  <option value="syllabus">Curriculum Syllabus</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">File Size (KB)</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Exam Track (Optional)</label>
                 <input
-                  type="number"
-                  value={formFileSizeKB}
-                  onChange={(e) => setFormFileSizeKB(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 outline-hidden focus:ring-2 focus:ring-primary-500 font-mono"
-                  min={1}
+                  type="text"
+                  placeholder="e.g. JEE Main / NEET / HSC"
+                  value={formExamTrack}
+                  onChange={(e) => setFormExamTrack(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 outline-hidden focus:ring-2 focus:ring-primary-500"
                 />
               </div>
             </div>
 
+            {!editingMaterial && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Select File (PDF / Media) or Enter URL Below</label>
+                <input
+                  type="file"
+                  accept=".pdf,.mp4,.webm,.mp3,.m4a,.wav,.png,.jpg,.jpeg,.ppt,.pptx,.doc,.docx"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null
+                    setSelectedUploadFile(f)
+                    if (f) {
+                      setUploadMode('file')
+                      if (!formTitle.trim()) setFormTitle(f.name.replace(/\.[^.]+$/, ''))
+                    }
+                  }}
+                  className="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-primary-50 file:text-primary-700"
+                />
+              </div>
+            )}
+
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">File / Resource URL</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">External Link / Stream URL (Optional if File Uploaded)</label>
               <input
                 type="text"
-                placeholder="e.g. /materials/chem_ch4.pdf or cloud link"
+                placeholder="e.g. https://cdn.example.com/chem_ch4.pdf"
                 value={formFileUrl}
-                onChange={(e) => setFormFileUrl(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 outline-hidden focus:ring-2 focus:ring-primary-500 font-mono"
+                onChange={(e) => {
+                  setFormFileUrl(e.target.value)
+                  if (!selectedUploadFile) setUploadMode('link')
+                }}
+                disabled={Boolean(editingMaterial?.has_binary)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 outline-hidden focus:ring-2 focus:ring-primary-500 font-mono disabled:opacity-60"
               />
             </div>
+
+            {standards.length > 0 && (
+              <div>
+                <span className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  Share to Additional Standards (Rule 011 Zero-Duplicate Sharing)
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {standards
+                    .filter((s: Standard) => s.id !== formStandardId)
+                    .map((s: Standard) => {
+                      const active = formExtraScopes.some((sc) => sc.standard_id === s.id)
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => toggleExtraScopeStandard(s.id)}
+                          className={`px-2 py-1 rounded text-[11px] font-semibold border ${
+                            active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-slate-50 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {s.name}
+                        </button>
+                      )
+                    })}
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">Description (Optional)</label>
@@ -1873,48 +2326,167 @@ function CoursesContent() {
         />
       )}
 
-      {/* Document Preview Modal */}
-      {previewMaterial && (
+      {/* Unified In-App CSP-Safe Reader (PDF + Audio/Video + Notes + Bookmarks) */}
+      <LibraryReaderModal
+        item={previewMaterial}
+        policies={policiesData}
+        onClose={() => setPreviewMaterial(null)}
+        onProgressUpdated={() => void queryClient.invalidateQueries({ queryKey: ['library'] })}
+      />
+
+      {/* Cohort Engagement Radar Modal */}
+      {engagementItemId !== null && (
         <Modal
-          isOpen={!!previewMaterial}
-          onClose={() => setPreviewMaterial(null)}
-          title={`Preview: ${previewMaterial.title}`}
+          isOpen={engagementItemId !== null}
+          onClose={() => setEngagementItemId(null)}
+          title="Cohort Reading & Completion Analytics"
+        >
+          {loadingEngagement || !engagementDetail ? (
+            <p className="text-xs text-slate-500 py-8 text-center">Loading batch engagement telemetry…</p>
+          ) : (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] text-slate-500 block">Target Students</span>
+                  <span className="text-base font-black text-slate-900 font-mono">{engagementDetail.total_target_students}</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                  <span className="text-[10px] text-emerald-700 block">Opened / Read</span>
+                  <span className="text-base font-black text-emerald-800 font-mono">{engagementDetail.opened_count} ({engagementDetail.read_rate_pct}%)</span>
+                </div>
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200">
+                  <span className="text-[10px] text-rose-700 block">Unread</span>
+                  <span className="text-base font-black text-rose-800 font-mono">{engagementDetail.unread_count}</span>
+                </div>
+              </div>
+
+              {engagementDetail.unread.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-bold text-slate-800 mb-1.5">Unread Students ({engagementDetail.unread.length})</h4>
+                  <div className="max-h-36 overflow-y-auto space-y-1">
+                    {engagementDetail.unread.map((u) => (
+                      <div key={u.student_id} className="text-xs px-2.5 py-1 rounded bg-slate-50 flex justify-between">
+                        <span className="font-medium text-slate-700">{u.name}</span>
+                        <span className="font-mono text-[11px] text-slate-400">{u.admission_number}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {/* 1-Click Assign Reading Homework Modal */}
+      {homeworkAssignItem && (
+        <Modal
+          isOpen={!!homeworkAssignItem}
+          onClose={() => setHomeworkAssignItem(null)}
+          title={`Assign Reading Homework: ${homeworkAssignItem.title}`}
         >
           <div className="space-y-4">
-            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-800 text-xs">{previewMaterial.standard_name}</span>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${getFileTypeBadge(previewMaterial.file_type)}`}>
-                  {previewMaterial.file_type}
-                </span>
-              </div>
-              <p className="text-xs text-primary-700 font-semibold">{previewMaterial.subject_name}</p>
-              {previewMaterial.description && (
-                <p className="text-xs text-slate-600 mt-1">{previewMaterial.description}</p>
-              )}
-              <div className="pt-2 text-[11px] text-slate-500 flex justify-between">
-                <span>Size: {formatBytes(previewMaterial.file_size_bytes)}</span>
-                <span>Published: {new Date(previewMaterial.created_at).toLocaleDateString()}</span>
-              </div>
+            <p className="text-xs text-slate-600">
+              Creates a published <strong>reading_assignment</strong> in Homework linked directly to this Library resource.
+            </p>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Due Date</label>
+              <input
+                type="date"
+                value={hwDueDate}
+                onChange={(e) => setHwDueDate(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+              />
             </div>
-
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Reading Instructions</label>
+              <textarea
+                value={hwInstructions}
+                onChange={(e) => setHwInstructions(e.target.value)}
+                placeholder="e.g. Read pages 12–28 carefully and note key formulas before Thursday's quiz."
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs h-20"
+              />
+            </div>
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => setPreviewMaterial(null)}
+                onClick={() => setHomeworkAssignItem(null)}
                 className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl"
               >
-                Close Preview
+                Cancel
               </button>
-              <a
-                href={previewMaterial.file_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-primary text-xs py-2 px-4 rounded-xl flex items-center gap-1.5"
+              <button
+                type="button"
+                disabled={assignHomeworkMutation.isPending}
+                onClick={() => assignHomeworkMutation.mutate()}
+                className="btn-primary text-xs px-4 py-2 rounded-xl font-bold"
               >
-                <Download className="w-4 h-4" />
-                <span>Open / Download File</span>
-              </a>
+                {assignHomeworkMutation.isPending ? 'Assigning...' : 'Assign Reading Homework'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Create Playlist / Collection Modal */}
+      {showCollectionModal && (
+        <Modal
+          isOpen={showCollectionModal}
+          onClose={() => setShowCollectionModal(false)}
+          title="Create Curated Playlist / Chapter Pack"
+        >
+          <div className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Playlist / Pack Title *</label>
+              <input
+                type="text"
+                value={colTitle}
+                onChange={(e) => setColTitle(e.target.value)}
+                placeholder="e.g. Rotational Mechanics Master Pack"
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Collection Type</label>
+                <select
+                  value={colType}
+                  onChange={(e) => setColType(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                >
+                  <option value="playlist">Lecture & Study Playlist</option>
+                  <option value="chapter_pack">Chapter Pack</option>
+                  <option value="pyq_bundle">PYQ Test Bundle</option>
+                  <option value="syllabus_unit">Syllabus Unit</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Exam Track (Optional)</label>
+                <input
+                  type="text"
+                  value={colExamTrack}
+                  onChange={(e) => setColExamTrack(e.target.value)}
+                  placeholder="e.g. JEE Advanced / NEET"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowCollectionModal(false)}
+                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!colTitle.trim() || createCollectionMutation.isPending}
+                onClick={() => createCollectionMutation.mutate()}
+                className="btn-primary text-xs px-4 py-2 rounded-xl font-bold"
+              >
+                {createCollectionMutation.isPending ? 'Creating...' : 'Create Pack'}
+              </button>
             </div>
           </div>
         </Modal>

@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-05
-#  * @updated     2026-11-28
+#  * @updated     2026-11-29
 #  *
 #  * @description API endpoints for institute settings workspace, profile branding, general lookups, and audit history.
 #  */
@@ -205,6 +205,13 @@ DEFAULT_SETTINGS: Dict[str, Dict[str, Any]] = {
         "otp_verification_required": False,
         "device_management_permissions": "admin_only",
         "shadow_mode": True,
+    },
+    "library": {
+        "max_upload_mb": 50,
+        "allow_offline_download": True,
+        "enable_pdf_watermark": True,
+        "enable_student_annotations": True,
+        "allowed_mime_types": "application/pdf,video/mp4,video/webm,audio/mpeg,audio/mp4,image/png,image/jpeg,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     },
 }
 

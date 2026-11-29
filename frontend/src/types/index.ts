@@ -1698,21 +1698,149 @@ export interface TimetableSlot {
   is_active?: boolean
 }
 
+export interface LibraryScopeEntry {
+  id?: number
+  academic_year_id?: number | null
+  board_id?: number | null
+  standard_id?: number | null
+  division_id?: number | null
+  subject_mapping_id?: number | null
+}
+
+export interface LibraryReadingProgress {
+  last_page: number
+  last_position_seconds: number
+  completion_pct: number
+  total_time_seconds?: number
+  is_completed: boolean
+  last_opened_at?: string | null
+}
+
+export interface LibraryBookmark {
+  id: number
+  page_number?: number | null
+  timestamp_seconds?: number | null
+  label: string
+  created_at?: string
+}
+
+export interface LibraryAnnotation {
+  id: number
+  user_id?: number
+  is_mine?: boolean
+  page_number?: number | null
+  timestamp_seconds?: number | null
+  color: string
+  note_text: string
+  highlight_json?: string | null
+  is_shared_with_class: boolean
+  created_at: string
+}
+
 export interface StudyMaterialItem {
   id: number
   institution_id?: number
-  standard_id?: number
+  standard_id?: number | null
   standard_name: string
-  subject_id: number
+  subject_id?: number | null
   subject_name: string
+  canonical_subject_id?: number | null
+  canonical_subject_name?: string | null
+  board_id?: number | null
+  academic_year_id?: number | null
+  subject_mapping_id?: number | null
   division_id?: number | null
   division_name?: string | null
+  uploaded_by_user_id?: number | null
+  uploader_name?: string | null
   title: string
   description?: string
   file_type: string
+  resource_kind?: string
   file_url: string
+  stream_url?: string
+  thumbnail_url?: string | null
+  has_binary?: boolean
+  mime_type?: string | null
+  original_filename?: string | null
   file_size_bytes: number
+  sha256_checksum?: string | null
+  page_count?: number | null
+  duration_seconds?: number | null
+  chapter_tag?: string | null
+  exam_track?: string | null
+  tags?: string[]
+  status?: string
+  allow_download?: boolean
+  scopes?: LibraryScopeEntry[]
+  progress?: LibraryReadingProgress | null
   created_at: string
+  updated_at?: string | null
+}
+
+export interface LibraryCollectionItemEntry {
+  id: number
+  material_id: number
+  sequence_order: number
+  is_required: boolean
+  notes?: string | null
+  title: string
+  resource_kind: string
+  file_url: string
+}
+
+export interface LibraryCollection {
+  id: number
+  title: string
+  description: string
+  collection_type: string
+  standard_id?: number | null
+  division_id?: number | null
+  subject_id?: number | null
+  canonical_subject_id?: number | null
+  exam_track?: string | null
+  sort_order: number
+  is_published: boolean
+  item_count: number
+  items: LibraryCollectionItemEntry[]
+  created_at: string
+}
+
+export interface LibraryPolicies {
+  max_upload_mb: number
+  allow_offline_download: boolean
+  enable_pdf_watermark: boolean
+  enable_student_annotations: boolean
+  allowed_mime_types: string
+}
+
+export interface LibraryAnalyticsSummary {
+  total_items: number
+  total_collections: number
+  storage_used_bytes: number
+  avg_completion_pct: number
+  kind_breakdown: Record<string, number>
+}
+
+export interface LibraryEngagementResponse {
+  material_id: number
+  total_target_students: number
+  opened_count: number
+  unread_count: number
+  read_rate_pct: number
+  readers: Array<{
+    student_id: number
+    admission_number: string
+    name: string
+    completion_pct: number
+    last_page: number
+    is_completed: boolean
+  }>
+  unread: Array<{
+    student_id: number
+    admission_number: string
+    name: string
+  }>
 }
 
 export interface StudyMaterialStats {

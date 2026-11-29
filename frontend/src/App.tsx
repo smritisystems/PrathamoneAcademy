@@ -315,7 +315,16 @@ export default function App() {
           <Route path="academic/settings" element={<Suspense fallback={<PageLoader />}><AcademicWorkspacePage /></Suspense>} />
           <Route path="boards" element={<Suspense fallback={<PageLoader />}><AcademicWorkspacePage /></Suspense>} />
           <Route path="timetable" element={<Suspense fallback={<PageLoader />}><AcademicWorkspacePage /></Suspense>} />
-          {/* Study Materials & Digital Content Dedicated Workspaces */}
+          {/* Digital Library & Study Materials Dedicated Workspaces (/library + /courses aliases) */}
+          <Route path="library" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
+          <Route path="library/overview" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
+          <Route path="library/repository" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
+          <Route path="library/upload" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
+          <Route path="library/notes" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
+          <Route path="library/question-banks" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
+          <Route path="library/video-lectures" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
+          <Route path="library/syllabi" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
+          <Route path="library/settings" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
           <Route path="courses" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
           <Route path="courses/overview" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />
           <Route path="courses/repository" element={<Suspense fallback={<PageLoader />}><CoursesPage /></Suspense>} />

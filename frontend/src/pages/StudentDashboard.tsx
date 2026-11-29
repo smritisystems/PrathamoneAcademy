@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-04
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
  * @description Dedicated student portal dashboard presenting enrolled courses, timetable, and exam results.
  */
@@ -28,11 +28,12 @@ import {
   Trophy, FileSpreadsheet, PlayCircle, Video, ArrowUpRight
 } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { studentPortalApi, studentsApi, homeworkApi, eduboardApi } from '../api/endpoints'
+import { studentPortalApi, studentsApi, homeworkApi, eduboardApi, libraryApi } from '../api/endpoints'
 import { useAuthStore } from '../store/authStore'
 import { StatusBadge } from '../components/Badge'
 import Modal from '../components/Modal'
 import EduBoardCanvas from '../components/eduboard/EduBoardCanvas'
+import LibraryReaderModal from '../components/library/LibraryReaderModal'
 import NepRoadmapModal from '../components/common/NepRoadmapModal'
 import ContextualHelpButton from '../components/common/ContextualHelpButton'
 import type {
@@ -248,12 +249,37 @@ export default function StudentDashboardPage() {
   }
 
   // 8. Fetch Study Materials & Published EduBoard Lecture Boards
-  const { data: materialsData } = useQuery({
-    queryKey: ['student-portal-materials', effectiveId],
-    queryFn: () => studentPortalApi.getStudyMaterials({ student_id: effectiveId }).then((r) => r.data),
+  const [librarySearch, setLibrarySearch] = useState<string>('')
+  const [libraryKindFilter, setLibraryKindFilter] = useState<string>('all')
+  const [activeLibraryReaderItem, setActiveLibraryReaderItem] = useState<StudyMaterialItem | null>(null)
+
+  const { data: materialsData, refetch: refetchMaterials } = useQuery({
+    queryKey: ['student-portal-materials', effectiveId, libraryKindFilter, librarySearch],
+    queryFn: () =>
+      studentPortalApi
+        .getStudyMaterials({
+          student_id: effectiveId,
+          resource_kind: libraryKindFilter !== 'all' ? libraryKindFilter : undefined,
+          search: librarySearch.trim() || undefined,
+        })
+        .then((r) => r.data),
     enabled: activeTab === 'materials',
-    staleTime: 10 * 60 * 1000,
+    staleTime: 60 * 1000,
     placeholderData: (prev) => prev,
+  })
+
+  const { data: libraryPoliciesData } = useQuery({
+    queryKey: ['library-policies-student'],
+    queryFn: () => libraryApi.getPolicies().then((r) => r.data.policies),
+    enabled: activeTab === 'materials',
+    staleTime: 5 * 60 * 1000,
+  })
+
+  const { data: studentCollectionsData } = useQuery({
+    queryKey: ['library-collections-student', effectiveId],
+    queryFn: () => libraryApi.listCollections().then((r) => r.data.collections),
+    enabled: activeTab === 'materials',
+    staleTime: 2 * 60 * 1000,
   })
 
   const { data: studentEduBoardsData } = useQuery({
@@ -1832,61 +1858,157 @@ export default function StudentDashboardPage() {
         </div>
       )}
 
-      {/* TAB CONTENT 7: STUDY MATERIALS */}
+      {/* TAB CONTENT 7: STUDY MATERIALS & DIGITAL LIBRARY */}
       {activeTab === 'materials' && (
         <div className="card space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
             <div className="flex items-center gap-2">
-              <FileText className="w-5 h-5 text-primary-700" />
-              <h3 className="font-bold text-gray-900">Study Notes & Reference Materials</h3>
+              <BookOpen className="w-5 h-5 text-primary-700" />
+              <div>
+                <h3 className="font-bold text-gray-900">Digital Library & Study Materials</h3>
+                <p className="text-[11px] text-gray-500">Interactive reader, chapter notes, PYQs, offline packs & resume sync</p>
+              </div>
             </div>
-            <span className="text-xs text-gray-500">{materialsData?.materials?.length || 0} materials available</span>
+            <div className="flex items-center gap-2 flex-wrap">
+              <input
+                type="text"
+                value={librarySearch}
+                onChange={(e) => setLibrarySearch(e.target.value)}
+                placeholder="Search books, chapters, keywords..."
+                className="px-3 py-1.5 rounded-lg border border-gray-200 bg-gray-50 text-xs w-56 outline-hidden focus:ring-2 focus:ring-primary-500"
+              />
+              <span className="text-xs text-gray-500 font-mono">{materialsData?.materials?.length || 0} items</span>
+            </div>
           </div>
 
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {[
+              { id: 'all', label: 'All Resources' },
+              { id: 'ebook', label: 'eBooks' },
+              { id: 'notes', label: 'Chapter Notes' },
+              { id: 'pyq', label: 'PYQs & Question Banks' },
+              { id: 'video', label: 'Videos' },
+              { id: 'audio', label: 'Audio' },
+            ].map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setLibraryKindFilter(chip.id)}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition ${
+                  libraryKindFilter === chip.id
+                    ? 'bg-primary-600 text-white'
+                    : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Curated Teacher Playlists & Study Sequences */}
+          {(studentCollectionsData?.length || 0) > 0 && (
+            <div className="p-3.5 rounded-xl bg-indigo-50/40 border border-indigo-200/70 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-600" /> Curated Chapter Playlists &amp; Exam Packs
+                </span>
+                <span className="text-[10px] font-mono text-indigo-700">{studentCollectionsData?.length} pack(s)</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {studentCollectionsData?.map((col) => (
+                  <div key={col.id} className="p-3 rounded-lg bg-white border border-indigo-100 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-bold uppercase text-indigo-700">{col.collection_type}</span>
+                      <span className="font-mono text-gray-400">{col.item_count} item(s)</span>
+                    </div>
+                    <p className="text-xs font-bold text-gray-900">{col.title}</p>
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {col.items.map((ci) => {
+                        const matched = materialsData?.materials?.find((m) => m.id === ci.material_id)
+                        return (
+                          <button
+                            key={ci.id}
+                            type="button"
+                            onClick={() => matched && setActiveLibraryReaderItem(matched)}
+                            disabled={!matched}
+                            className="px-2 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-[11px] font-medium text-indigo-800 disabled:opacity-50 truncate max-w-[200px]"
+                          >
+                            {ci.sequence_order}. {ci.title}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {materialsData?.materials?.length === 0 ? (
-            <p className="text-sm text-gray-500 py-8 text-center">No study materials uploaded for your enrolled standard yet.</p>
+            <p className="text-sm text-gray-500 py-8 text-center">No digital library resources matched your filter.</p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {materialsData?.materials?.map((mat: StudyMaterialItem) => (
                 <div key={mat.id} className="p-4 rounded-xl border border-gray-200 bg-white shadow-sm flex flex-col justify-between hover:border-primary-300 transition-colors">
                   <div>
-                    <div className="flex items-center justify-between">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-primary-100 text-primary-800">
-                        {mat.file_type}
-                      </span>
-                      <span className="text-xs text-gray-400 font-medium">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-primary-100 text-primary-800">
+                          {mat.resource_kind || mat.file_type}
+                        </span>
+                        {mat.exam_track && (
+                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                            {mat.exam_track}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs text-gray-400 font-mono">
+                        {mat.page_count ? `${mat.page_count}p · ` : ''}
                         {(mat.file_size_bytes / 1024 / 1024).toFixed(1)} MB
                       </span>
                     </div>
                     <h4 className="font-bold text-gray-900 mt-2 text-sm">{mat.title}</h4>
-                    <p className="text-xs text-gray-500 mt-1">{mat.description}</p>
-                    <p className="text-xs font-semibold text-primary-700 mt-2">Subject: {mat.subject_name}</p>
+                    {mat.description && <p className="text-xs text-gray-500 mt-1 line-clamp-2">{mat.description}</p>}
+                    <p className="text-xs font-semibold text-primary-700 mt-2">
+                      {mat.subject_name}
+                      {mat.chapter_tag ? ` · ${mat.chapter_tag}` : ''}
+                    </p>
+                    {mat.progress && (
+                      <div className="mt-2 space-y-1">
+                        <div className="flex items-center justify-between text-[10px] text-gray-500 font-mono">
+                          <span>{mat.progress.is_completed ? 'Completed' : `Resume Page ${mat.progress.last_page}`}</span>
+                          <span>{Math.round(mat.progress.completion_pct)}%</span>
+                        </div>
+                        <div className="h-1.5 w-full bg-gray-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-500 rounded-full transition-all"
+                            style={{ width: `${Math.min(100, Math.round(mat.progress.completion_pct))}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between">
-                    <span className="text-[11px] text-gray-400">Class: {mat.standard_name}</span>
+                  <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-gray-400">{mat.standard_name}</span>
                     <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setActiveLibraryReaderItem(mat)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-primary-600 text-white hover:bg-primary-700 transition-colors"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" /> Open Reader
+                      </button>
                       {(mat.file_type === 'Lecture Recording' ||
-                        mat.file_type === 'Video' ||
-                        mat.file_type === 'Video Lecture' ||
-                        mat.file_url.endsWith('.webm') ||
-                        mat.file_url.endsWith('.mp4') ||
-                        mat.file_url.includes('/eduboard/attachments/')) && (
+                        mat.resource_kind === 'video' ||
+                        mat.file_type === 'Video Lecture') && !mat.has_binary && (
                         <button
                           type="button"
                           onClick={() => setSelectedVideoPlayback(mat)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-rose-50 text-rose-700 hover:bg-rose-100 transition-colors"
                         >
-                          <PlayCircle className="w-3.5 h-3.5" /> Watch Video
+                          <PlayCircle className="w-3.5 h-3.5" /> Play
                         </button>
                       )}
-                      <a
-                        href={mat.file_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-primary-50 text-primary-700 hover:bg-primary-100 transition-colors"
-                      >
-                        <Download className="w-3.5 h-3.5" /> Download
-                      </a>
                     </div>
                   </div>
                 </div>
@@ -2900,6 +3022,17 @@ export default function StudentDashboardPage() {
           )}
         </div>
       </Modal>
+
+      <LibraryReaderModal
+        item={activeLibraryReaderItem}
+        policies={libraryPoliciesData}
+        onClose={() => setActiveLibraryReaderItem(null)}
+        onProgressUpdated={() => void refetchMaterials()}
+        onAskDoubt={(citation) => {
+          if (navigator?.clipboard) void navigator.clipboard.writeText(citation)
+          toast.success(`Doubt citation copied — paste into Batch Doubt Chat! (${citation})`)
+        }}
+      />
     </div>
   )
 }

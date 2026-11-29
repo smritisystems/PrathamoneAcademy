@@ -29,6 +29,8 @@ import type {
   FeeCollectionRow, OutstandingRow, PaginatedResponse, User,
   FeeRegisterPreviewResponse, FeeRegisterImportExecutionResponse, FeeRegisterImportLog,
   StudentPortalDashboard, StudentAdminProfile, TimetableSlot, StudyMaterialItem, StudyMaterialStats,
+  LibraryScopeEntry, LibraryBookmark, LibraryAnnotation, LibraryCollection, LibraryPolicies,
+  LibraryAnalyticsSummary, LibraryEngagementResponse, LibraryReadingProgress,
   StudentDocumentItem, TestResultItem, UpcomingTestItem,
   FeeOverviewData, FeeRegisterEntry, PaymentReceiptListItem, PaymentTransactionItem,
   FormerStudentRecoveryResponse, BatchMonthlyMatrixResponse, MonthCollectionMatrixResponse,
@@ -1571,7 +1573,7 @@ export const studentPortalApi = {
     }>('/student-portal/fees', {
       params: student_id ? { student_id } : undefined,
     }),
-  getStudyMaterials: (params?: { student_id?: number | string; subject_id?: number | string }) =>
+  getStudyMaterials: (params?: { student_id?: number | string; subject_id?: number | string; resource_kind?: string; search?: string }) =>
     apiClient.get<{
       student_id: number
       materials: StudyMaterialItem[]
@@ -1639,6 +1641,134 @@ export const studyMaterialsApi = {
 
   delete: (id: number) =>
     apiClient.delete<{ success: boolean; message: string; id: number }>(`/study-materials/${id}`),
+}
+
+// ─── Unified Digital Library API (/api/v1/library) ────────────────────────────
+
+export const libraryApi = {
+  listItems: (params?: {
+    standard_id?: number
+    subject_id?: number
+    canonical_subject_id?: number
+    division_id?: number
+    resource_kind?: string
+    exam_track?: string
+    chapter_tag?: string
+    status?: string
+    search?: string
+    skip?: number
+    limit?: number
+  }) =>
+    apiClient.get<{
+      items: StudyMaterialItem[]
+      total: number
+      skip: number
+      limit: number
+    }>('/library/items', { params }),
+
+  getItemDetail: (id: number) =>
+    apiClient.get<{
+      item: StudyMaterialItem
+      bookmarks: LibraryBookmark[]
+      annotations: LibraryAnnotation[]
+    }>(`/library/items/${id}`),
+
+  uploadItem: (formData: FormData) =>
+    apiClient.post<{ success: boolean; item: StudyMaterialItem }>('/library/items/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+
+  createLinkItem: (data: {
+    standard_id?: number | null
+    subject_id?: number | null
+    canonical_subject_id?: number | null
+    division_id?: number | null
+    title: string
+    description?: string
+    file_type?: string
+    resource_kind?: string
+    file_url: string
+    chapter_tag?: string
+    exam_track?: string
+    allow_download?: boolean
+    scopes?: LibraryScopeEntry[]
+  }) => apiClient.post<{ success: boolean; item: StudyMaterialItem }>('/library/items', data),
+
+  updateItem: (id: number, data: Record<string, any>) =>
+    apiClient.put<{ success: boolean; item: StudyMaterialItem }>(`/library/items/${id}`, data),
+
+  updateScopes: (id: number, scopes: LibraryScopeEntry[]) =>
+    apiClient.put<{ success: boolean; material_id: number; scope_count: number }>(`/library/items/${id}/scopes`, scopes),
+
+  deleteItem: (id: number) =>
+    apiClient.delete<{ success: boolean; id: number; message: string }>(`/library/items/${id}`),
+
+  fetchStreamBlob: (id: number, download: boolean = false) =>
+    apiClient.get<Blob>(`/library/items/${id}/stream`, {
+      params: download ? { download: true } : undefined,
+      responseType: 'blob',
+    }),
+
+  upsertProgress: (
+    id: number,
+    data: {
+      last_page?: number
+      last_position_seconds?: number
+      completion_pct?: number
+      delta_time_seconds?: number
+      is_completed?: boolean
+    },
+  ) => apiClient.post<{ success: boolean; progress: LibraryReadingProgress }>(`/library/items/${id}/progress`, data),
+
+  createBookmark: (id: number, data: { page_number?: number; timestamp_seconds?: number; label: string }) =>
+    apiClient.post<{ success: boolean; bookmark: LibraryBookmark }>(`/library/items/${id}/bookmarks`, data),
+
+  deleteBookmark: (itemId: number, bookmarkId: number) =>
+    apiClient.delete<{ success: boolean }>(`/library/items/${itemId}/bookmarks/${bookmarkId}`),
+
+  createAnnotation: (
+    id: number,
+    data: { page_number?: number; timestamp_seconds?: number; color?: string; note_text: string; is_shared_with_class?: boolean },
+  ) => apiClient.post<{ success: boolean; annotation: LibraryAnnotation }>(`/library/items/${id}/annotations`, data),
+
+  deleteAnnotation: (itemId: number, annotationId: number) =>
+    apiClient.delete<{ success: boolean }>(`/library/items/${itemId}/annotations/${annotationId}`),
+
+  listCollections: (params?: { standard_id?: number; subject_id?: number; collection_type?: string }) =>
+    apiClient.get<{ collections: LibraryCollection[] }>('/library/collections', { params }),
+
+  createCollection: (data: {
+    title: string
+    description?: string
+    collection_type?: string
+    standard_id?: number | null
+    division_id?: number | null
+    subject_id?: number | null
+    exam_track?: string
+  }) => apiClient.post<{ success: boolean; id: number; title: string }>('/library/collections', data),
+
+  addCollectionItem: (collectionId: number, data: { material_id: number; sequence_order?: number; is_required?: boolean; notes?: string }) =>
+    apiClient.post<{ success: boolean }>(`/library/collections/${collectionId}/items`, data),
+
+  removeCollectionItem: (collectionId: number, materialId: number) =>
+    apiClient.delete<{ success: boolean }>(`/library/collections/${collectionId}/items/${materialId}`),
+
+  getAnalyticsSummary: () => apiClient.get<LibraryAnalyticsSummary>('/library/analytics/summary'),
+
+  getItemEngagement: (id: number) => apiClient.get<LibraryEngagementResponse>(`/library/items/${id}/engagement`),
+
+  getPolicies: () => apiClient.get<{ policies: LibraryPolicies }>('/library/policies'),
+
+  updatePolicies: (data: Partial<LibraryPolicies>) =>
+    apiClient.put<{ success: boolean; policies: LibraryPolicies }>('/library/policies', data),
+
+  assignReadingHomework: (
+    itemId: number,
+    data: { standard_id: number; subject_id?: number | null; division_id?: number | null; title?: string; instructions?: string; due_date?: string; estimated_duration_minutes?: number },
+  ) => apiClient.post<{ success: boolean; assignment_id: number; assignment_code: string; title: string }>(`/library/items/${itemId}/assign-homework`, data),
+
+  publishFromEduBoard: (boardId: number, params?: { title?: string; chapter_tag?: string }) =>
+    apiClient.post<{ success: boolean; material_id: number; title: string }>(`/library/from-eduboard/${boardId}`, null, { params }),
 }
 
 // ─── Import & Export ──────────────────────────────────────────────────────────

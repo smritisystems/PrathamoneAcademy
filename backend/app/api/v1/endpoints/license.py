@@ -150,6 +150,7 @@ _ROUTE_MODULES = (
     ("/chat", "communication"),
     ("/releases", "releases"),
     ("/study-materials", "study_materials"),
+    ("/library", "study_materials"),
     ("/video-studio", "video_studio"),
     ("/eduboard", "eduboard"),
     ("/leads", "crm"),

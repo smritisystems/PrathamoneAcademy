@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-25
+#  * @updated     2026-11-29
 #  *
 #  * @description Pytest configuration fixtures providing test database session, test client, and auth helpers.
 #  */
@@ -215,6 +215,41 @@ async def db_setup():
             ("principal", "eduboard", "download"),
             ("principal", "eduboard", "manage_templates"),
             ("principal", "eduboard", "collaborate"),
+
+            ("superadmin", "library", "view"),
+            ("superadmin", "library", "upload"),
+            ("superadmin", "library", "curate"),
+            ("superadmin", "library", "manage_scopes"),
+            ("superadmin", "library", "analytics"),
+            ("superadmin", "library", "policy"),
+            ("superadmin", "library", "delete"),
+
+            ("admin", "library", "view"),
+            ("admin", "library", "upload"),
+            ("admin", "library", "curate"),
+            ("admin", "library", "manage_scopes"),
+            ("admin", "library", "analytics"),
+            ("admin", "library", "policy"),
+            ("admin", "library", "delete"),
+
+            ("principal", "library", "view"),
+            ("principal", "library", "upload"),
+            ("principal", "library", "curate"),
+            ("principal", "library", "manage_scopes"),
+            ("principal", "library", "analytics"),
+            ("principal", "library", "policy"),
+            ("principal", "library", "delete"),
+
+            ("teacher", "library", "view"),
+            ("teacher", "library", "upload"),
+            ("teacher", "library", "curate"),
+            ("teacher", "library", "manage_scopes"),
+            ("teacher", "library", "analytics"),
+
+            ("staff", "library", "view"),
+            ("staff", "library", "upload"),
+
+            ("student", "library", "view"),
         ]
 
         for rname, res, act in perms_to_seed:

@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-04
-#  * @updated     2026-11-26
+#  * @updated     2026-11-29
 #  *
 #  * @description API endpoints dedicated to authenticated student dashboard views, digital homework, attendance calendar, and report cards.
 #  */
@@ -958,40 +958,84 @@ async def get_student_fees(
 async def get_student_study_materials(
     student_id: Optional[int] = Query(None),
     subject_id: Optional[int] = Query(None),
+    resource_kind: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
+    from app.models.library import LibraryReadingProgress
+    from app.services.library_service import build_student_accessible_materials_query
+
     student = await get_effective_student(db, current_user, student_id)
-
-    # Student's enrolled standards
-    enr_stmt = select(StudentEnrollment.standard_id).where(StudentEnrollment.student_id == student.id)
-    std_ids = (await db.execute(enr_stmt)).scalars().all()
-
-    query = (
-        select(StudyMaterial, Subject, Standard)
-        .join(Subject, StudyMaterial.subject_id == Subject.id)
-        .join(Standard, StudyMaterial.standard_id == Standard.id)
+    stmt = await build_student_accessible_materials_query(
+        db,
+        student,
+        subject_id=subject_id,
+        resource_kind=resource_kind,
+        search=search,
     )
-    if std_ids:
-        query = query.where(StudyMaterial.standard_id.in_(std_ids))
-    if subject_id:
-        query = query.where(StudyMaterial.subject_id == subject_id)
+    items = (await db.execute(stmt)).scalars().all()
 
-    query = query.order_by(desc(StudyMaterial.created_at))
-    rows = (await db.execute(query)).all()
+    subj_ids = {m.subject_id for m in items if m.subject_id}
+    std_ids = {m.standard_id for m in items if m.standard_id}
+    mat_ids = [m.id for m in items]
+    subj_map = (
+        {s.id: s.name for s in (await db.execute(select(Subject).where(Subject.id.in_(subj_ids)))).scalars().all()}
+        if subj_ids else {}
+    )
+    std_map = (
+        {s.id: s.name for s in (await db.execute(select(Standard).where(Standard.id.in_(std_ids)))).scalars().all()}
+        if std_ids else {}
+    )
+    prog_map = (
+        {
+            p.material_id: p
+            for p in (
+                await db.execute(
+                    select(LibraryReadingProgress).where(
+                        LibraryReadingProgress.material_id.in_(mat_ids),
+                        LibraryReadingProgress.user_id == current_user.id,
+                    )
+                )
+            ).scalars().all()
+        }
+        if mat_ids else {}
+    )
 
     materials = []
-    for sm, subj, std in rows:
+    for sm in items:
+        has_binary = bool(sm.storage_path)
+        p = prog_map.get(sm.id)
         materials.append({
             "id": sm.id,
             "title": sm.title,
             "description": sm.description or "",
             "file_type": sm.file_type,
-            "file_url": sm.file_url,
+            "resource_kind": sm.resource_kind,
+            "file_url": f"/api/v1/library/items/{sm.id}/stream" if has_binary else sm.file_url,
+            "stream_url": f"/api/v1/library/items/{sm.id}/stream" if has_binary else sm.file_url,
+            "thumbnail_url": f"/api/v1/library/items/{sm.id}/thumbnail" if sm.thumbnail_path else None,
+            "has_binary": has_binary,
+            "mime_type": sm.mime_type,
             "file_size_bytes": sm.file_size_bytes,
-            "subject_id": subj.id,
-            "subject_name": subj.name,
-            "standard_name": std.name,
+            "page_count": sm.page_count,
+            "duration_seconds": sm.duration_seconds,
+            "chapter_tag": sm.chapter_tag,
+            "exam_track": sm.exam_track,
+            "allow_download": sm.allow_download,
+            "subject_id": sm.subject_id,
+            "subject_name": subj_map.get(sm.subject_id) or "General",
+            "standard_name": std_map.get(sm.standard_id) or "All Standards",
+            "progress": (
+                {
+                    "last_page": p.last_page,
+                    "last_position_seconds": p.last_position_seconds,
+                    "completion_pct": round(p.completion_pct, 1),
+                    "is_completed": p.is_completed,
+                }
+                if p
+                else None
+            ),
             "created_at": str(sm.created_at),
         })
 

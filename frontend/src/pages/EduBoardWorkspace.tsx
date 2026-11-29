@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-12
- * @updated     2026-11-22
+ * @updated     2026-11-29
  *
  * @description Main interactive PrathamOne EduBoard workspace for Classic Chalk/Greenboard, Digital Whiteboard, and PDF Presentation teaching, with View-First governance, scoped IndexedDB crash recovery, debounced revision sync, conflict resolution, templates, and PDF export.
  */
@@ -56,7 +56,7 @@ import {
   Video,
   Square,
 } from 'lucide-react'
-import { eduboardApi } from '../api/endpoints'
+import { eduboardApi, libraryApi } from '../api/endpoints'
 import { useAuthStore } from '../store/authStore'
 import { useEditModeStore } from '../store/editModeStore'
 import { useEnvironmentStore } from '../store/environmentStore'
@@ -804,6 +804,19 @@ export default function EduBoardWorkspace() {
     }
   }
 
+  const handlePublishToLibrary = async () => {
+    if (!localBoard || !isEditMode) return
+    try {
+      if (isDirty) {
+        await handleSyncToServer('manual', false)
+      }
+      const res = await libraryApi.publishFromEduBoard(localBoard.id)
+      setActionBanner({ type: 'success', text: `Published '${res.data.title}' to Digital Library.` })
+    } catch (err: any) {
+      setActionBanner({ type: 'error', text: err?.response?.data?.detail || 'Failed to publish to Digital Library.' })
+    }
+  }
+
   // ── Native In-App Canvas & WebRTC Audio Auto-Tuning Handlers ──
   const handleStartRecording = async () => {
     if (!localBoard) {
@@ -1115,6 +1128,16 @@ export default function EduBoardWorkspace() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
               >
                 <FileDown className="w-3.5 h-3.5" /> Export PDF
+              </button>
+
+              <button
+                type="button"
+                disabled={!isEditMode}
+                onClick={() => void handlePublishToLibrary()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-primary-200 bg-primary-50 text-primary-700 hover:bg-primary-100 disabled:opacity-50"
+                title="Publish annotated classroom board to batch Digital Library"
+              >
+                <BookOpen className="w-3.5 h-3.5" /> To Library
               </button>
 
               {/* Native In-App Lecture Recorder Button & Status Pill */}

@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-06
- * @updated     2026-11-26
+ * @updated     2026-11-29
  *
  * @description Dedicated Teachers & Faculty Management Centre with 8 first-class workspaces:
  */
@@ -1060,6 +1060,12 @@ function TeacherManagementContent() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-2xs"
               >
                 <BookOpen className="w-3.5 h-3.5" /> Open EduBoard
+              </Link>
+              <Link
+                to="/library"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-primary-50 text-primary-700 border border-primary-200 hover:bg-primary-100 transition-colors"
+              >
+                <FileText className="w-3.5 h-3.5" /> Digital Library
               </Link>
             </div>
           </div>

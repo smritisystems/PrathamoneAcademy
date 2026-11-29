@@ -49,6 +49,7 @@ from app.api.v1.endpoints import (
     leads,
     training,
     study_materials,
+    library,
     navigation,
     governance,
     concessions,
@@ -129,6 +130,7 @@ api_router.include_router(codex.router, prefix="/codex", tags=["codex"])
 api_router.include_router(leads.router, prefix="/leads", tags=["leads"])
 api_router.include_router(training.router, prefix="/training", tags=["training"])
 api_router.include_router(study_materials.router, prefix="/study-materials", tags=["study-materials"])
+api_router.include_router(library.router, prefix="/library", tags=["library"])
 api_router.include_router(navigation.router, prefix="/navigation", tags=["navigation"])
 api_router.include_router(governance.router, prefix="/governance", tags=["governance"])
 api_router.include_router(homework.router, prefix="/homework", tags=["homework"])

@@ -43,6 +43,15 @@ from app.models.exam import Examination, ExamMark
 from app.models.portal import (
     TimetableEntry, StudyMaterial, Announcement, StudentDocument
 )
+from app.models.library import (
+    LibraryCollection,
+    LibraryCollectionItem,
+    LibraryResourceScope,
+    LibraryReadingProgress,
+    LibraryBookmark,
+    LibraryAnnotation,
+    LibraryAccessLog,
+)
 from app.models.import_log import FeeRegisterImport, DataImportLog
 from app.models.staff import (
     StaffProfile, StaffDocument, TeacherAssignment,
@@ -143,6 +152,13 @@ __all__ = [
     "ExamMark",
     "TimetableEntry",
     "StudyMaterial",
+    "LibraryCollection",
+    "LibraryCollectionItem",
+    "LibraryResourceScope",
+    "LibraryReadingProgress",
+    "LibraryBookmark",
+    "LibraryAnnotation",
+    "LibraryAccessLog",
     "Announcement",
     "StudentDocument",
     "FeeRegisterImport",
