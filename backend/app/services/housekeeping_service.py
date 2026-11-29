@@ -2259,6 +2259,18 @@ class HousekeepingService:
             "reason": reason.strip(),
             "variance": rec["ledger_audit"]["variance"],
         })
+        try:
+            from app.services.system_integrity_service import SystemIntegrityService
+
+            await SystemIntegrityService.record_version_event(
+                event_type="RESTORE",
+                status="SUCCESS",
+                actor=user.username,
+                notes=f"Restored encrypted vault {source_label} (v{compat['backup_version']} -> v{compat['running_version']}).",
+                only_if_advanced=False,
+            )
+        except Exception:
+            pass
         cls.invalidate_backups_cache()
         return {
             "restored_from": source_label,

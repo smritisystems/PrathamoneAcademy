@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
+from app.models.version_history import SystemVersionHistory
 from app.services.financial_governance_service import FinancialFilter, FinancialGovernanceService
 from app.services.housekeeping_service import (
     HousekeepingService,
@@ -775,6 +776,68 @@ class SystemIntegrityService:
         if registered_hw:
             hardware_match = registered_hw.strip().upper() == machine_fp.strip().upper()
 
+        vault_engine_masked = cls.format_vault_engine_label(
+            db_state.get("postgres_version") or datastore_info.get("binary_version"),
+            datastore_info.get("cluster_major"),
+        )
+        schema_badge = cls.format_schema_badge(current_revs, heads, pending_revs)
+        lic_status_raw = (lic_info.get("status") or "").strip()
+        lic_tier = (lic_info.get("tier") or "").strip()
+        if lic_info.get("serial_number") or lic_info.get("has_artifact"):
+            license_display = f"{lic_tier or 'Registered'} ({lic_status_raw or 'Active'})"
+        else:
+            license_display = "Evaluation / Trial Sandbox"
+
+        runtime_mode = getattr(settings, "runtime_target", "hosted")
+        about_matrix = [
+            {
+                "id": "desktop_web_app",
+                "label": "PrathamOne EduOS Desktop / Web App",
+                "value": f"v{frontend_info['version']}",
+                "badge": f"Build #{build_number}",
+                "status": "healthy" if frontend_info["version_parity"] else "warning",
+                "technical": f"frontend={frontend_info['version']}, source={frontend_info.get('source')}",
+            },
+            {
+                "id": "backend_core",
+                "label": "Backend Core Runtime",
+                "value": f"v{app_version}",
+                "badge": "Synced" if frontend_info["version_parity"] else "Drift Detected",
+                "status": "healthy" if frontend_info["version_parity"] else "warning",
+                "technical": f"runtime_target={runtime_mode}, build={build_number}",
+            },
+            {
+                "id": "data_vault",
+                "label": "PrathamOne Data Vault",
+                "value": f"{vault_engine_masked} · {schema_badge}",
+                "badge": "Aligned" if not pending_revs and not unknown_revs and db_state.get("reachable") else "Attention",
+                "status": (
+                    "critical"
+                    if unknown_revs or not db_state.get("reachable")
+                    else ("warning" if pending_revs else "healthy")
+                ),
+                "technical": (
+                    f"alembic_version={', '.join(current_revs) if current_revs else 'none'}, "
+                    f"head={', '.join(heads) if heads else 'none'}, "
+                    f"engine={db_state.get('postgres_version') or datastore_info.get('binary_version') or 'unknown'}, "
+                    f"cluster_major={datastore_info.get('cluster_major') or 'external'}"
+                ),
+            },
+            {
+                "id": "license_edition",
+                "label": "License & Edition",
+                "value": f"{getattr(settings, 'EDITION', 'Coaching Institute Edition')} · {license_display}",
+                "badge": "Desktop Standalone" if runtime_mode == "desktop" else "Hosted Cloud",
+                "status": "healthy",
+                "technical": (
+                    f"serial={lic_info.get('serial_number') or 'EVAL'}, "
+                    f"hardware_match={hardware_match}"
+                ),
+            },
+        ]
+
+        version_history = await cls.get_version_history(db=db, db_url=env_url, limit=20)
+
         layers = [
             {
                 "id": "backend",
@@ -895,6 +958,14 @@ class SystemIntegrityService:
             "ledger_parity": db_state.get("ledger_parity"),
             "layers": layers,
             "conflicts": conflicts,
+            "about_matrix": about_matrix,
+            "version_history": version_history,
+            "edition": getattr(settings, "EDITION", "Coaching Institute Edition"),
+            "organization": getattr(settings, "ORGANIZATION", "Smritisys & AITDL Networks"),
+            "runtime_target": runtime_mode,
+            "vault_engine_masked": vault_engine_masked,
+            "schema_badge": schema_badge,
+            "license_status": license_display,
             "can_auto_repair": any(
                 c.get("recommended_mode") in VALID_REPAIR_MODES for c in conflicts
             ),
@@ -1220,6 +1291,20 @@ class SystemIntegrityService:
             "details": json.dumps(details),
         })
 
+        event_type = "MIGRATE" if clean_mode == "migrate" else "REPAIR"
+        await cls.record_version_event(
+            event_type=event_type,
+            status="SUCCESS",
+            actor=getattr(user, "username", None) or actor,
+            notes=f"System Integrity action '{clean_mode}' completed.",
+            db=db,
+            app_root=r_app,
+            backend_dir=r_backend,
+            data_root=r_data,
+            db_url_override=env_url,
+            only_if_advanced=False,
+        )
+
         return {
             "mode": clean_mode,
             "status": "success",
@@ -1228,3 +1313,218 @@ class SystemIntegrityService:
             "details": details,
             "repaired_at": datetime.now(timezone.utc).isoformat(),
         }
+
+    @staticmethod
+    def format_vault_engine_label(postgres_version: Optional[str], cluster_major: Optional[str]) -> str:
+        """Format internal datastore version into a white-labeled Vault Engine string."""
+        major = (cluster_major or "").strip()
+        if not major and postgres_version:
+            m = re.search(r"(\d+)(?:\.\d+)?", str(postgres_version))
+            if m:
+                major = m.group(1)
+        return f"Vault Engine v{major}" if major else "Vault Engine v16"
+
+    @staticmethod
+    def format_schema_badge(
+        current_revs: List[str],
+        heads: List[str],
+        pending_revs: List[str],
+    ) -> str:
+        """Return clean UI schema revision badge hiding raw migration file identifiers."""
+        if not current_revs:
+            return "Schema Uninitialized"
+        primary = current_revs[0]
+        m = re.match(r"^(\d+)_", primary)
+        rev_tag = f"R{m.group(1)}" if m else f"R{primary[:6]}"
+        if heads and set(current_revs) == set(heads) and not pending_revs:
+            return f"Schema {rev_tag} · Aligned"
+        if pending_revs:
+            return f"Schema {rev_tag} · {len(pending_revs)} Pending"
+        return f"Schema {rev_tag}"
+
+    @classmethod
+    async def get_version_history(
+        cls,
+        *,
+        db: Optional[AsyncSession] = None,
+        db_url: str = "",
+        limit: int = 20,
+    ) -> List[Dict[str, Any]]:
+        """Read chronological entries from system_version_history safely inside a savepoint."""
+        own_engine = None
+        session = db
+        try:
+            if session is None:
+                if not db_url:
+                    return []
+                own_engine = create_async_engine(db_url, pool_pre_ping=True, poolclass=NullPool)
+                session = async_sessionmaker(own_engine, expire_on_commit=False, class_=AsyncSession)()
+
+            async with session.begin_nested():
+                reg = (await session.execute(text("SELECT to_regclass('public.system_version_history')"))).scalar_one_or_none()
+                if not reg:
+                    return []
+                rows = (
+                    await session.execute(
+                        select(SystemVersionHistory)
+                        .order_by(SystemVersionHistory.id.desc())
+                        .limit(max(1, min(int(limit), 100)))
+                    )
+                ).scalars().all()
+
+            items: List[Dict[str, Any]] = []
+            for row in rows:
+                rev = row.schema_revision or ""
+                m = re.match(r"^(\d+)_", rev)
+                short_rev = f"R{m.group(1)}" if m else (rev[:12] or "—")
+                items.append({
+                    "id": row.id,
+                    "app_version": row.app_version,
+                    "build_number": row.build_number,
+                    "schema_revision": rev,
+                    "schema_label": short_rev,
+                    "vault_engine_version": row.vault_engine_version or "Vault Engine v16",
+                    "runtime_target": row.runtime_target,
+                    "event_type": row.event_type,
+                    "status": row.status,
+                    "actor": row.actor or "system",
+                    "notes": row.notes,
+                    "recorded_at": row.recorded_at.isoformat() if row.recorded_at else None,
+                })
+            return items
+        except Exception as exc:
+            logger.debug("Skipping system_version_history lookup: %s", exc)
+            return []
+        finally:
+            if own_engine is not None:
+                if session is not None:
+                    await session.close()
+                await own_engine.dispose()
+
+    @classmethod
+    async def record_version_event(
+        cls,
+        *,
+        event_type: str = "UPGRADE",
+        status: str = "SUCCESS",
+        actor: str = "system",
+        notes: Optional[str] = None,
+        db: Optional[AsyncSession] = None,
+        app_root: Optional[Path] = None,
+        backend_dir: Optional[Path] = None,
+        data_root: Optional[Path] = None,
+        db_url_override: Optional[str] = None,
+        only_if_advanced: bool = False,
+        schema_revision_override: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Safely append a version/schema lifecycle record to system_version_history.
+        When only_if_advanced=True, skips insertion if the latest SUCCESS entry already
+        matches the active app_version, schema_revision, and runtime_target.
+        """
+        clean_event = (event_type or "UPGRADE").strip().upper()
+        clean_status = (status or "SUCCESS").strip().upper()
+        r_app, r_backend, r_data = cls.resolve_paths(app_root, backend_dir, data_root)
+        app_version, build_number = cls.resolve_version_metadata(r_app)
+        heads, _, _ = cls.get_alembic_script_info(r_backend)
+        datastore_info = cls.inspect_datastore_runtime(r_app, r_data)
+        runtime_mode = getattr(settings, "runtime_target", "hosted")
+        env_url = (db_url_override or os.environ.get("DATABASE_URL") or settings.DATABASE_URL or "").strip()
+
+        own_engine = None
+        session = db
+        try:
+            if session is None:
+                if not env_url:
+                    return None
+                own_engine = create_async_engine(env_url, pool_pre_ping=True, poolclass=NullPool)
+                session = async_sessionmaker(own_engine, expire_on_commit=False, class_=AsyncSession)()
+
+            async with session.begin_nested():
+                reg = (await session.execute(text("SELECT to_regclass('public.system_version_history')"))).scalar_one_or_none()
+                if not reg:
+                    return None
+
+                live_pg_ver = None
+                try:
+                    live_pg_ver = (await session.execute(text("SELECT version()"))).scalar_one_or_none()
+                except Exception:
+                    pass
+
+                schema_rev = (schema_revision_override or "").strip()
+                if not schema_rev:
+                    try:
+                        has_alembic = (
+                            await session.execute(text("SELECT to_regclass('public.alembic_version')"))
+                        ).scalar_one_or_none()
+                        if has_alembic:
+                            revs = (
+                                await session.execute(text("SELECT version_num FROM alembic_version ORDER BY version_num DESC LIMIT 1"))
+                            ).scalars().all()
+                            if revs:
+                                schema_rev = str(revs[0])
+                    except Exception:
+                        pass
+                if not schema_rev:
+                    schema_rev = heads[0] if heads else "unknown"
+
+                masked_vault = cls.format_vault_engine_label(
+                    str(live_pg_ver) if live_pg_ver else datastore_info.get("binary_version"),
+                    datastore_info.get("cluster_major"),
+                )
+
+                if only_if_advanced and clean_status == "SUCCESS":
+                    latest = (
+                        await session.execute(
+                            select(SystemVersionHistory)
+                            .where(SystemVersionHistory.status == "SUCCESS")
+                            .order_by(SystemVersionHistory.id.desc())
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if latest is None:
+                        if clean_event == "UPGRADE":
+                            clean_event = "INSTALL"
+                    elif (
+                        latest.app_version == app_version
+                        and latest.schema_revision == schema_rev
+                        and latest.runtime_target == runtime_mode
+                    ):
+                        return None
+
+                entry = SystemVersionHistory(
+                    app_version=app_version,
+                    build_number=build_number,
+                    schema_revision=schema_rev,
+                    vault_engine_version=masked_vault,
+                    runtime_target=runtime_mode,
+                    event_type=clean_event,
+                    status=clean_status,
+                    actor=actor,
+                    notes=notes,
+                )
+                session.add(entry)
+                await session.flush()
+                created_id = entry.id
+
+            if own_engine is not None or db is not None:
+                await session.commit()
+
+            return {
+                "id": created_id,
+                "app_version": app_version,
+                "build_number": build_number,
+                "schema_revision": schema_rev,
+                "vault_engine_version": masked_vault,
+                "runtime_target": runtime_mode,
+                "event_type": clean_event,
+                "status": clean_status,
+            }
+        except Exception as exc:
+            logger.debug("Skipped system_version_history write (%s): %s", clean_event, exc)
+            return None
+        finally:
+            if own_engine is not None:
+                if session is not None:
+                    await session.close()
+                await own_engine.dispose()

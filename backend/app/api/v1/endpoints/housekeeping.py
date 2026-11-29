@@ -603,6 +603,17 @@ async def get_system_integrity_diagnostics(
     return report
 
 
+@router.get("/version-history")
+async def get_system_version_history(
+    limit: int = Query(default=25, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    _current_user: User = Depends(_require_housekeeping_view_or_backup_access),
+):
+    """Return chronological upgrade, migration, repair, and restore records from system_version_history."""
+    items = await SystemIntegrityService.get_version_history(db=db, limit=limit)
+    return {"items": items, "count": len(items)}
+
+
 @router.post("/integrity/repair")
 async def execute_system_integrity_repair(
     payload: IntegrityRepairRequest,

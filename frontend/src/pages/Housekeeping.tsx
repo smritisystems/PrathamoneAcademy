@@ -2713,6 +2713,131 @@ export default function Housekeeping() {
             </div>
           )}
 
+          {/* White-Labeled About & Version Matrix */}
+          {integrityReport?.about_matrix && integrityReport.about_matrix.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">About &amp; System Version Matrix</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Unified runtime parity across PrathamOne EduOS App, Backend Core, PrathamOne Data Vault, and Edition Licensing.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowIntegrityTechnical((v) => !v)}
+                  className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 underline"
+                >
+                  {showIntegrityTechnical ? 'Hide Technical Details' : 'Show Technical Details'}
+                </button>
+              </div>
+              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                {integrityReport.about_matrix.map((row) => {
+                  const pillCls =
+                    row.status === 'critical'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : row.status === 'warning'
+                      ? 'bg-amber-50 text-amber-700 border-amber-200'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  return (
+                    <div
+                      key={row.id}
+                      className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-white hover:bg-slate-50/60"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-semibold text-slate-700">{row.label}</div>
+                        {showIntegrityTechnical && (
+                          <div className="text-[11px] font-mono text-slate-500">{row.technical}</div>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-mono font-bold text-slate-900">{row.value}</span>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border font-mono ${pillCls}`}>
+                          {row.badge}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Compact Upgrade & Revision History Table */}
+              <div className="pt-2 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
+                    Upgrade &amp; Revision History ({integrityReport.version_history?.length || 0})
+                  </h4>
+                  <span className="text-[11px] text-slate-500">
+                    Recorded automatically on installs, migrations, repairs, and restores
+                  </span>
+                </div>
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                        <th className="px-3.5 py-2">Recorded</th>
+                        <th className="px-3.5 py-2">Event</th>
+                        <th className="px-3.5 py-2">App Version</th>
+                        <th className="px-3.5 py-2">Data Vault</th>
+                        <th className="px-3.5 py-2">Target</th>
+                        <th className="px-3.5 py-2">Status</th>
+                        <th className="px-3.5 py-2">Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {!integrityReport.version_history || integrityReport.version_history.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="px-4 py-4 text-center text-slate-500">
+                            No upgrade history events recorded yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        integrityReport.version_history.map((ev) => (
+                          <tr key={ev.id} className="hover:bg-slate-50/70">
+                            <td className="px-3.5 py-2 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                              {formatDateTime(ev.recorded_at)}
+                            </td>
+                            <td className="px-3.5 py-2">
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 font-mono">
+                                {ev.event_type}
+                              </span>
+                            </td>
+                            <td className="px-3.5 py-2 font-mono font-semibold text-slate-900">
+                              v{ev.app_version}
+                            </td>
+                            <td className="px-3.5 py-2 font-mono text-[11px] text-slate-700">
+                              {ev.vault_engine_version} · {ev.schema_label}
+                              {showIntegrityTechnical && (
+                                <div className="text-[10px] text-slate-400">{ev.schema_revision}</div>
+                              )}
+                            </td>
+                            <td className="px-3.5 py-2 text-[11px] text-slate-600">
+                              {ev.runtime_target === 'desktop' ? 'Desktop' : 'Hosted'}
+                            </td>
+                            <td className="px-3.5 py-2">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                                  ev.status === 'SUCCESS'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : 'bg-rose-50 text-rose-700'
+                                }`}
+                              >
+                                {ev.status}
+                              </span>
+                            </td>
+                            <td className="px-3.5 py-2 text-[11px] text-slate-600 max-w-xs truncate" title={ev.notes || ''}>
+                              {ev.notes || '—'}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Layer-by-Layer Version & Health Matrix */}
           <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-2xs space-y-4">
             <div className="flex items-center justify-between gap-2">

@@ -171,4 +171,14 @@ Run `python scripts/manage_headers.py check` before completing your work. It mus
      - `python installer/verify_market_readiness.py --target hosted` (validates `APP_RUNTIME_TARGET=hosted`, frontend `dist/` bundle hygiene, zero `423` leaks on telemetry/fee analytics, and `<500ms` `/api/v1/fees/matrix` latency)
      - `python installer/verify_market_readiness.py --target desktop` (validates `manage_headers.py check`, `verify_release_policy.py --strict`, Authenticode signatures on all 4 binaries, compiled `.exe` `POST -> GET` parity, and embedded PostgreSQL port `5433` isolation)
 
+---
+
+## 6. GATE 1 CYTHON `.pyd` COMPILATION POLICY (RULE 018)
+
+Whenever **any** new `.py` file is added or modified under `backend/app/` (including `app/core/`, `app/services/`, `app/models/`, `app/api/`, or `app/schemas/`):
+- **NEVER** pass `--skip-gate1` or `--skip-gate2` during Windows release builds.
+- **ALWAYS** run `python build_staging/build_release.py --archive-release` with **full Gate 1 Cython `.pyd` compilation enabled** so new and modified Python modules are compiled into protected `.pyd` binaries and registered inside the embedded SHA-256 runtime integrity manifest (`prathamone_backend.exe`).
+- Also see [CLAUDE.md](file:///f:/PrashantAcademy/CLAUDE.md) and [GEMINI.md](file:///f:/PrashantAcademy/GEMINI.md) for synchronized agent enforcement.
+
+
 

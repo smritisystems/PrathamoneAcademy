@@ -27,6 +27,7 @@ from app.models.board import Board
 from app.models.student import Student
 from app.models.subject import CanonicalSubject
 from app.models.user import Permission, Role, User
+from app.models.version_history import SystemVersionHistory
 from app.core.security import get_password_hash
 from app.services.system_integrity_service import SystemIntegrityService
 import run_server
@@ -310,3 +311,68 @@ async def test_housekeeping_integrity_api_rbac_and_validation(client, db, test_i
         headers={"Authorization": f"Bearer {admin_tok}"},
     )
     assert res_bad.status_code == 400
+
+    res_hist = await client.get(
+        "/api/v1/housekeeping/version-history",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+    )
+    assert res_hist.status_code == 200
+    assert "items" in res_hist.json()
+
+
+@pytest.mark.asyncio
+async def test_system_version_history_auto_recording_and_about_matrix(db, test_institution):
+    # Ensure table exists in test DB session before testing (Alembic 064 parity)
+    conn = await db.connection()
+    await conn.run_sync(SystemVersionHistory.__table__.create, checkfirst=True)
+    await db.execute(delete(SystemVersionHistory))
+    await db.commit()
+
+    # 1. Empty table -> first auto-record becomes INSTALL
+    first = await SystemIntegrityService.record_version_event(
+        event_type="UPGRADE",
+        actor="startup",
+        notes="Initial installation record",
+        db=db,
+        only_if_advanced=True,
+        schema_revision_override="063_default_india_network",
+    )
+    assert first is not None
+    assert first["event_type"] == "INSTALL"
+    assert first["runtime_target"] in ("desktop", "hosted")
+    assert "PostgreSQL" not in (first["vault_engine_version"] or "")
+
+    # 2. Same version & schema -> deduplicated (no-op)
+    dup = await SystemIntegrityService.record_version_event(
+        event_type="UPGRADE",
+        actor="startup",
+        db=db,
+        only_if_advanced=True,
+        schema_revision_override="063_default_india_network",
+    )
+    assert dup is None
+
+    # 3. Advanced schema revision -> inserts UPGRADE entry cleanly
+    upgraded = await SystemIntegrityService.record_version_event(
+        event_type="UPGRADE",
+        actor="startup",
+        notes="Schema advanced to 064",
+        db=db,
+        only_if_advanced=True,
+        schema_revision_override="064_system_version_history",
+    )
+    assert upgraded is not None
+    assert upgraded["event_type"] == "UPGRADE"
+    assert upgraded["schema_revision"] == "064_system_version_history"
+
+    # 4. Diagnose report carries white-labeled about_matrix & version_history
+    _code, report = await SystemIntegrityService.diagnose_all(
+        db=db,
+        frontend_version_override=settings.VERSION,
+    )
+    assert len(report["about_matrix"]) == 4
+    for row in report["about_matrix"]:
+        assert "postgresql" not in row["value"].lower()
+        assert "pg_version" not in row["value"].lower()
+    assert len(report["version_history"]) >= 2
+    assert report["version_history"][0]["schema_label"] == "R064"

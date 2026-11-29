@@ -11,7 +11,7 @@
  *
  * @version     1.1.0
  * @created     2026-11-04
- * @updated     2026-11-28
+ * @updated     2026-11-29
  *
  * @description Comprehensive unit and specification tests verifying footer sections, dynamic page title resolution, connection status, user roles, versioning, and AITDL parent branding.
  */
@@ -451,6 +451,41 @@ describe('Application Footer Specifications', () => {
       const noticesBtnCollapsed = screen.getByTestId('footer-quick-notices-btn')
       expect(noticesBtnCollapsed).toBeDefined()
       expect(noticesBtnCollapsed.textContent).toContain('Notices')
+    })
+
+    it('opens About PrathamOne EduOS popover when version badge is clicked and enforces RBAC on System Integrity link', () => {
+      renderFooter()
+      const versionBadge = screen.getByTestId('footer-version-badge')
+      act(() => {
+        fireEvent.click(versionBadge)
+      })
+      const popover = screen.getByTestId('footer-version-popover')
+      expect(popover.textContent).toContain('About PrathamOne EduOS')
+      expect(popover.textContent).toContain('Data Vault Schema')
+      expect(popover.textContent).toContain(BRANDING_CONFIG.parentOrganization.name)
+      expect(popover.textContent).toContain('System Integrity & Recovery')
+
+      // Teacher role should see About popover without admin-only System Integrity & Recovery link
+      useAuthStore.setState({
+        user: {
+          id: 99,
+          username: 'teacher.user',
+          email: 'teacher@prathamone.com',
+          first_name: 'Riya',
+          last_name: 'Verma',
+          role: 'teacher',
+          institution_id: 2,
+        },
+      })
+      renderFooter()
+      const badges = screen.getAllByTestId('footer-version-badge')
+      act(() => {
+        fireEvent.click(badges[badges.length - 1])
+      })
+      const popovers = screen.getAllByTestId('footer-version-popover')
+      const teacherPopover = popovers[popovers.length - 1]
+      expect(teacherPopover.textContent).toContain('About PrathamOne EduOS')
+      expect(teacherPopover.textContent).not.toContain('System Integrity & Recovery')
     })
   })
 })

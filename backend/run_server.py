@@ -1793,6 +1793,25 @@ def run_migrate_only(
                 "reason": "Verified forward Alembic migration to head.",
             },
         )
+        try:
+            from app.services.system_integrity_service import SystemIntegrityService
+
+            asyncio.run(
+                SystemIntegrityService.record_version_event(
+                    event_type="MIGRATE",
+                    status="SUCCESS",
+                    actor=actor,
+                    notes=f"Installer/CLI forward schema upgrade ({len(pending_revs)} migration step(s)).",
+                    app_root=app_root,
+                    backend_dir=backend_dir,
+                    data_root=data_root,
+                    db_url_override=db_url,
+                    only_if_advanced=False,
+                    schema_revision_override=schema_after[0] if schema_after else None,
+                )
+            )
+        except Exception:
+            pass
         return 0, result
     except Exception as exc:
         recovery_note = f"Restore from pre-upgrade backup: {backup_path}" if backup_path else "Review logs/upgrade_audit.jsonl and restore verified pre-upgrade pg_dump."

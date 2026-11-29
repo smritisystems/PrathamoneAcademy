@@ -124,7 +124,7 @@ export const BRANDING_CONFIG = {
   monogram: 'YC' as string,
   version: pkg.version || '1.0.0',
   versionDisplay: `v${pkg.version || '1.0.0'}`,
-  buildNumber: '2026.11.29-REV-356-v1.195.0-0A025FC9',
+  buildNumber: '2026.11.29-REV-357-v1.196.0-C7757C4B',
   releaseChannel: 'Release Candidate',
   releaseStatus: 'Minor Release Candidate',
   releaseDate: '2026-11-29',
@@ -742,26 +742,38 @@ export function useBranding(): ResolvedBranding {
   return resolved
 }
 
+export interface LiveSystemHealth {
+  version: string
+  versionDisplay: string
+  buildNumber: string
+  schemaRevision: string | null
+  schemaRevisionLabel: string
+  schemaAligned: boolean | null
+}
+
 /**
- * Dynamically resolves the active software version from live /health metadata (backed by config VERSION)
- * with build-time package.json fallback so footer badges never drift from the running backend.
+ * Shared SSOT React Query hook reading live /health metadata (version, build_number, schema revision)
+ * with build-time fallback so UI badges stay aligned with the active backend runtime.
  */
-export function useLiveVersionDisplay(): string {
+export function useLiveSystemHealth(): LiveSystemHealth {
   const activeClient = useContext(QueryClientContext)
   const isTestEnv =
     typeof window !== 'undefined' &&
     Boolean((window as any).__VITEST__ || (import.meta as any).env?.MODE === 'test')
 
-  const { data: liveVersion } = useQuery(
+  const { data } = useQuery<{
+    version?: string
+    build_number?: string
+    alembic_head?: string
+    db_alembic_version?: string | null
+    schema_aligned?: boolean | null
+  } | null>(
     {
       queryKey: ['live_health_version'],
       queryFn: async () => {
         const resp = await fetch('/health', { cache: 'no-store' })
         if (!resp.ok) return null
-        const payload = await resp.json()
-        return typeof payload?.version === 'string' && payload.version.trim()
-          ? payload.version.trim()
-          : null
+        return await resp.json()
       },
       enabled: !isTestEnv && typeof fetch === 'function',
       staleTime: 1000 * 60 * 5,
@@ -770,5 +782,35 @@ export function useLiveVersionDisplay(): string {
     activeClient ?? fallbackQueryClient
   )
 
-  return liveVersion ? `v${liveVersion}` : BRANDING_CONFIG.versionDisplay
+  const ver =
+    typeof data?.version === 'string' && data.version.trim()
+      ? data.version.trim()
+      : BRANDING_CONFIG.version
+  const rawRev = (data?.db_alembic_version || data?.alembic_head || '').trim() || null
+  const revMatch = rawRev ? rawRev.match(/^(\d+)_/) : null
+  const schemaLabel = rawRev
+    ? revMatch
+      ? `Schema R${revMatch[1]}${data?.schema_aligned === false ? ' · Pending' : ' · Aligned'}`
+      : 'Vault Schema Aligned'
+    : 'Vault Schema Aligned'
+
+  return {
+    version: ver,
+    versionDisplay: `v${ver}`,
+    buildNumber:
+      typeof data?.build_number === 'string' && data.build_number.trim()
+        ? data.build_number.trim()
+        : BRANDING_CONFIG.buildNumber,
+    schemaRevision: rawRev,
+    schemaRevisionLabel: schemaLabel,
+    schemaAligned: typeof data?.schema_aligned === 'boolean' ? data.schema_aligned : null,
+  }
+}
+
+/**
+ * Dynamically resolves the active software version from live /health metadata (backed by config VERSION)
+ * with build-time package.json fallback so footer badges never drift from the running backend.
+ */
+export function useLiveVersionDisplay(): string {
+  return useLiveSystemHealth().versionDisplay
 }

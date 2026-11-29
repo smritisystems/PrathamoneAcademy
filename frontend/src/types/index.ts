@@ -5594,6 +5594,30 @@ export interface HousekeepingIntegrityConflict {
   action_label: string
 }
 
+export interface HousekeepingAboutMatrixRow {
+  id: string
+  label: string
+  value: string
+  badge: string
+  status: 'healthy' | 'warning' | 'critical' | 'info'
+  technical: string
+}
+
+export interface SystemVersionHistoryEntry {
+  id: number
+  app_version: string
+  build_number: string
+  schema_revision: string
+  schema_label: string
+  vault_engine_version: string
+  runtime_target: 'desktop' | 'hosted' | string
+  event_type: 'INSTALL' | 'UPGRADE' | 'MIGRATE' | 'REPAIR' | 'RESTORE' | string
+  status: 'SUCCESS' | 'FAILED' | string
+  actor?: string | null
+  notes?: string | null
+  recorded_at?: string | null
+}
+
 export interface HousekeepingIntegrityReport {
   status: 'healthy' | 'warning' | 'critical'
   recommendation: string
@@ -5609,6 +5633,14 @@ export interface HousekeepingIntegrityReport {
   pending_migrations: string[]
   pending_count: number
   missing_core_tables: string[]
+  edition?: string
+  organization?: string
+  runtime_target?: 'desktop' | 'hosted' | string
+  vault_engine_masked?: string
+  schema_badge?: string
+  license_status?: string
+  about_matrix?: HousekeepingAboutMatrixRow[]
+  version_history?: SystemVersionHistoryEntry[]
   frontend: {
     version: string
     build_number?: string | null

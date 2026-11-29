@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-27
+#  * @updated     2026-11-29
 #  *
 #  * @description SQLAlchemy ORM models package exporting all database entity definitions.
 #  */
@@ -100,6 +100,7 @@ from app.models.finance import (
 from app.models.budgeting import (
     BudgetPlan, BudgetLineItem, ForecastScenario, ForecastPeriodProjection
 )
+from app.models.version_history import SystemVersionHistory
 
 
 __all__ = [
@@ -216,5 +217,6 @@ __all__ = [
     "BudgetLineItem",
     "ForecastScenario",
     "ForecastPeriodProjection",
+    "SystemVersionHistory",
 ]
 

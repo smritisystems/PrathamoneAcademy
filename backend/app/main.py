@@ -218,7 +218,24 @@ async def on_startup():
     try:
         from app.services.auto_task_service import run_daily_autonomous_sync_daemon
         asyncio.create_task(run_daily_autonomous_sync_daemon())
-    except Exception as daemon_err:
+    except Exception:
+        pass
+
+    # Record installation/upgrade lifecycle version & schema advancement cleanly in background
+    try:
+        from app.services.system_integrity_service import SystemIntegrityService
+
+        async def _record_startup_version():
+            await SystemIntegrityService.record_version_event(
+                event_type="UPGRADE",
+                status="SUCCESS",
+                actor="startup",
+                notes="Automatic startup version & schema alignment check.",
+                only_if_advanced=True,
+            )
+
+        asyncio.create_task(_record_startup_version())
+    except Exception:
         pass
 
 

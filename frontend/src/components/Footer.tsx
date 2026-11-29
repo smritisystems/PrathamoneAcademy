@@ -19,10 +19,10 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Building2, X, ChevronDown, ChevronUp, ChevronRight, MessageSquare, Presentation, Bell } from 'lucide-react'
+import { Building2, X, ChevronDown, ChevronUp, ChevronRight, MessageSquare, Presentation, Bell, ShieldCheck } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
 import { institutionsApi } from '../api/endpoints'
-import { APP_CONFIG, BRANDING_CONFIG, useLiveVersionDisplay } from '../config/appConfig'
+import { APP_CONFIG, BRANDING_CONFIG, useLiveSystemHealth, useLiveVersionDisplay } from '../config/appConfig'
 import { findModuleByPath } from '../config/modules'
 import OrganizationBranding from './OrganizationBranding'
 import LicenseDetailsModal from './LicenseDetailsModal'
@@ -440,9 +440,14 @@ export default function Footer() {
   const { user, selectedInstitutionId, token } = useAuthStore()
   const { activeDrawer, toggleDrawer } = useBottomBarDrawerStore()
   const isOnline = useLiveConnectionStatus()
+  const liveSystemHealth = useLiveSystemHealth()
   const liveVersionDisplay = useLiveVersionDisplay()
   const [showAboutModal, setShowAboutModal] = useState(false)
+  const [showVersionPopover, setShowVersionPopover] = useState(false)
   const [showLicenseModal, setShowLicenseModal] = useState(false)
+  const canOpenIntegrity = ['admin', 'sysadmin', 'superadmin', 'super_admin'].includes(
+    (user?.role || '').toLowerCase()
+  )
   const isNoticesActive = location.pathname.startsWith('/communication/notices') || location.pathname === '/notices'
 
   // Initialize collapse state: check localStorage first, else default to mobile (< 768px)
@@ -577,9 +582,17 @@ export default function Footer() {
                 </span>
               </span>
               <span className="hidden md:inline text-slate-300 select-none">·</span>
-              <span className="hidden md:inline font-mono text-[10px] text-slate-700 shrink-0">
+              <button
+                type="button"
+                data-testid="footer-version-badge"
+                onClick={() => setShowVersionPopover((v) => !v)}
+                aria-haspopup="dialog"
+                aria-expanded={showVersionPopover}
+                title="About PrathamOne EduOS & Version Info"
+                className="hidden md:inline font-mono text-[10px] font-semibold text-slate-700 hover:text-primary-700 hover:underline shrink-0 cursor-pointer"
+              >
                 {liveVersionDisplay}
-              </span>
+              </button>
             </div>
           </div>
 
@@ -669,13 +682,17 @@ export default function Footer() {
                   </span>
                 </span>
                 <span className="text-blue-200 select-none">·</span>
-                <Link
-                  to="/releases"
-                  className="font-semibold text-slate-800 hover:text-primary-600 hover:underline font-mono text-[10px] transition-colors"
-                  title="System Version & Release Management"
+                <button
+                  type="button"
+                  data-testid="footer-version-badge"
+                  onClick={() => setShowVersionPopover((v) => !v)}
+                  aria-haspopup="dialog"
+                  aria-expanded={showVersionPopover}
+                  className="font-semibold text-slate-800 hover:text-primary-600 hover:underline font-mono text-[10px] transition-colors cursor-pointer"
+                  title="About PrathamOne EduOS & System Integrity"
                 >
                   {liveVersionDisplay}
-                </Link>
+                </button>
               </div>
 
               <div className="flex items-center gap-x-2 gap-y-1 flex-wrap min-w-0 text-slate-500 font-medium">
@@ -795,6 +812,83 @@ export default function Footer() {
                   Open Help &amp; About Centre
                 </Link>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Interactive About PrathamOne EduOS Version Popover */}
+      {showVersionPopover && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="About PrathamOne EduOS"
+          data-testid="footer-version-popover"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-slate-900/35 backdrop-blur-2xs"
+          onClick={() => setShowVersionPopover(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden text-xs text-slate-700"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-slate-50">
+              <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+                <ShieldCheck className="w-4 h-4 text-primary-600" aria-hidden="true" />
+                <span>About {APP_CONFIG.productName}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowVersionPopover(false)}
+                aria-label="Close version dialog"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-2.5">
+              <div className="flex items-center justify-between py-1 border-b border-slate-100">
+                <span className="text-slate-500 font-medium">App Version</span>
+                <span className="font-mono font-bold text-slate-900">{liveSystemHealth.versionDisplay}</span>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-slate-100">
+                <span className="text-slate-500 font-medium">Build ID</span>
+                <span className="font-mono text-[11px] text-slate-700">{liveSystemHealth.buildNumber}</span>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-slate-100">
+                <span className="text-slate-500 font-medium">Data Vault Schema</span>
+                <span className="font-mono text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                  {liveSystemHealth.schemaRevisionLabel}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-1 border-b border-slate-100">
+                <span className="text-slate-500 font-medium">Edition</span>
+                <span className="font-semibold text-slate-800">{APP_CONFIG.edition}</span>
+              </div>
+              <div className="flex items-center justify-between py-1">
+                <span className="text-slate-500 font-medium">Copyright</span>
+                <span className="font-semibold text-slate-800">
+                  © 2026 {APP_CONFIG.parentOrganization.name}
+                </span>
+              </div>
+            </div>
+            <div className="px-4 py-3 bg-slate-50 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
+              <Link
+                to="/releases"
+                onClick={() => setShowVersionPopover(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 font-semibold text-slate-700"
+              >
+                Release Notes
+              </Link>
+              {canOpenIntegrity && (
+                <Link
+                  to="/housekeeping/integrity"
+                  onClick={() => setShowVersionPopover(false)}
+                  className="px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-700 font-semibold text-white inline-flex items-center gap-1.5"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>System Integrity &amp; Recovery</span>
+                </Link>
+              )}
             </div>
           </div>
         </div>
