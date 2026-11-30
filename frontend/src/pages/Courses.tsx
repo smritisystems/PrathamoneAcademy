@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-29
+ * @updated     2026-11-30
  *
  * @description Enterprise Study Materials & Digital Content management hub comprising 8 dedicated workspaces, live database persistence, and Rule 010 View-First governance.
  */
@@ -237,9 +237,10 @@ function CoursesContent() {
       searchQuery,
     ],
     queryFn: async () => {
+      const subjFilter = resolveSubjectSelection(selectedSubjectId, false)
       const res = await libraryApi.listItems({
         standard_id: selectedStandardId,
-        subject_id: selectedSubjectId,
+        ...subjFilter,
         resource_kind: selectedFileType !== 'All' ? selectedFileType : undefined,
         search: searchQuery.trim() || undefined,
         limit: 120,
@@ -343,6 +344,30 @@ function CoursesContent() {
     return divisions.filter((d: Division) => d.standard_id === formStandardId)
   }, [divisions, formStandardId])
 
+  const resolveSubjectSelection = (
+    rawId: number | '' | undefined,
+    preferStandardSubjects: boolean = false,
+  ): { subject_id?: number; canonical_subject_id?: number } => {
+    if (!rawId) return {}
+    const idNum = Number(rawId)
+    const pool = preferStandardSubjects
+      ? [...filteredFormSubjects, ...subjects]
+      : [...subjects, ...filteredFormSubjects]
+    const match = pool.find((s: Subject) => s.id === idNum)
+    if (!match) return { subject_id: idNum }
+    const isCanonicalOnly =
+      match.canonical_subject_id != null &&
+      match.standard_id == null &&
+      match.id === match.canonical_subject_id
+    if (isCanonicalOnly) {
+      return { canonical_subject_id: match.canonical_subject_id! }
+    }
+    return {
+      subject_id: match.id,
+      ...(match.canonical_subject_id != null ? { canonical_subject_id: match.canonical_subject_id } : {}),
+    }
+  }
+
   // ─── Mutations ──────────────────────────────────────────────────────────────
 
   const saveMutation = useMutation({
@@ -351,11 +376,14 @@ function CoursesContent() {
         throw new Error('Please enter a Resource Title.')
       }
 
+      const resolvedSubject = resolveSubjectSelection(formSubjectId, true)
+
       if (editingMaterial) {
         return (
           await libraryApi.updateItem(editingMaterial.id, {
             standard_id: formStandardId ? Number(formStandardId) : null,
-            subject_id: formSubjectId ? Number(formSubjectId) : null,
+            subject_id: formSubjectId ? (resolvedSubject.subject_id ?? null) : null,
+            canonical_subject_id: formSubjectId ? (resolvedSubject.canonical_subject_id ?? null) : null,
             division_id: formDivisionId ? Number(formDivisionId) : null,
             title: formTitle.trim(),
             description: formDescription.trim() || undefined,
@@ -376,7 +404,10 @@ function CoursesContent() {
         fd.append('title', formTitle.trim())
         if (formDescription.trim()) fd.append('description', formDescription.trim())
         if (formStandardId) fd.append('standard_id', String(formStandardId))
-        if (formSubjectId) fd.append('subject_id', String(formSubjectId))
+        if (resolvedSubject.subject_id != null) fd.append('subject_id', String(resolvedSubject.subject_id))
+        if (resolvedSubject.canonical_subject_id != null) {
+          fd.append('canonical_subject_id', String(resolvedSubject.canonical_subject_id))
+        }
         if (formDivisionId) fd.append('division_id', String(formDivisionId))
         fd.append('file_type', formFileType)
         fd.append('resource_kind', formResourceKind)
@@ -393,7 +424,8 @@ function CoursesContent() {
       return (
         await libraryApi.createLinkItem({
           standard_id: formStandardId ? Number(formStandardId) : null,
-          subject_id: formSubjectId ? Number(formSubjectId) : null,
+          subject_id: resolvedSubject.subject_id ?? null,
+          canonical_subject_id: resolvedSubject.canonical_subject_id ?? null,
           division_id: formDivisionId ? Number(formDivisionId) : null,
           title: formTitle.trim(),
           description: formDescription.trim() || undefined,
@@ -453,16 +485,18 @@ function CoursesContent() {
   })
 
   const createCollectionMutation = useMutation({
-    mutationFn: async () =>
-      (
+    mutationFn: async () => {
+      const colSubject = resolveSubjectSelection(selectedSubjectId, false)
+      return (
         await libraryApi.createCollection({
           title: colTitle.trim(),
           collection_type: colType,
           exam_track: colExamTrack.trim() || undefined,
           standard_id: selectedStandardId,
-          subject_id: selectedSubjectId,
+          ...colSubject,
         })
-      ).data,
+      ).data
+    },
     onSuccess: () => {
       toast.success('Curated playlist / syllabus pack created.')
       setShowCollectionModal(false)
@@ -535,7 +569,12 @@ function CoursesContent() {
     setUploadMode(material.has_binary ? 'file' : 'link')
     setSelectedUploadFile(null)
     setFormStandardId(material.standard_id || '')
-    setFormSubjectId(material.subject_id || '')
+    const matchedSubject = [...filteredFormSubjects, ...subjects].find(
+      (s: Subject) =>
+        (material.subject_id != null && s.id === material.subject_id) ||
+        (material.canonical_subject_id != null && s.canonical_subject_id === material.canonical_subject_id),
+    )
+    setFormSubjectId(matchedSubject?.id ?? material.subject_id ?? material.canonical_subject_id ?? '')
     setFormDivisionId(material.division_id || '')
     setFormTitle(material.title)
     setFormDescription(material.description || '')

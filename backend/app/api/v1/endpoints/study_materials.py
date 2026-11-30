@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-07
-#  * @updated     2026-11-29
+#  * @updated     2026-11-30
 #  *
 #  * @description Backward-compatible REST API router delegating to unified Digital Library / StudyMaterial SSOT master.
 #  */
@@ -19,6 +19,7 @@
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, desc
 
@@ -27,9 +28,15 @@ from app.core.deps import get_current_active_user, enforce_institution_access, g
 from app.models.user import User
 from app.models.portal import StudyMaterial
 from app.models.standard import Standard
-from app.models.subject import Subject, SubjectMapping
+from app.models.subject import CanonicalSubject, Subject, SubjectMapping
 from app.models.division import Division
-from app.services.library_service import cleanup_orphan_blob_if_unused, infer_resource_kind, resolve_subject_lineage
+from app.services.library_service import (
+    build_subject_filter_condition,
+    cleanup_orphan_blob_if_unused,
+    infer_resource_kind,
+    resolve_subject_lineage,
+    validate_library_foreign_keys,
+)
 
 router = APIRouter()
 
@@ -39,6 +46,7 @@ ALLOWED_MANAGE_ROLES = {"superadmin", "super_admin", "admin", "sysadmin", "princ
 class StudyMaterialCreate(BaseModel):
     standard_id: Optional[int] = None
     subject_id: Optional[int] = None
+    canonical_subject_id: Optional[int] = None
     division_id: Optional[int] = None
     title: str = Field(..., min_length=2, max_length=200)
     description: Optional[str] = None
@@ -53,6 +61,7 @@ class StudyMaterialCreate(BaseModel):
 class StudyMaterialUpdate(BaseModel):
     standard_id: Optional[int] = None
     subject_id: Optional[int] = None
+    canonical_subject_id: Optional[int] = None
     division_id: Optional[int] = None
     title: Optional[str] = Field(None, min_length=2, max_length=200)
     description: Optional[str] = None
@@ -82,9 +91,15 @@ async def list_study_materials(
     List all study materials for the active institution with joined standard, subject, and division metadata.
     """
     stmt = (
-        select(StudyMaterial, Standard.name.label("standard_name"), Subject.name.label("subject_name"), Division.name.label("division_name"))
+        select(
+            StudyMaterial,
+            Standard.name.label("standard_name"),
+            func.coalesce(Subject.name, CanonicalSubject.name).label("subject_name"),
+            Division.name.label("division_name"),
+        )
         .outerjoin(Standard, StudyMaterial.standard_id == Standard.id)
         .outerjoin(Subject, StudyMaterial.subject_id == Subject.id)
+        .outerjoin(CanonicalSubject, StudyMaterial.canonical_subject_id == CanonicalSubject.id)
         .outerjoin(Division, StudyMaterial.division_id == Division.id)
         .where(
             StudyMaterial.institution_id == institution_id,
@@ -96,8 +111,9 @@ async def list_study_materials(
 
     if standard_id:
         stmt = stmt.where(StudyMaterial.standard_id == standard_id)
-    if subject_id:
-        stmt = stmt.where(StudyMaterial.subject_id == subject_id)
+    subj_cond = await build_subject_filter_condition(db, StudyMaterial, subject_id, None)
+    if subj_cond is not None:
+        stmt = stmt.where(subj_cond)
     if division_id:
         stmt = stmt.where(StudyMaterial.division_id == division_id)
     if file_type and file_type != "All":
@@ -214,21 +230,28 @@ async def create_study_material(
             detail="You do not have permission to upload or manage study materials.",
         )
 
-    std = None
-    if payload.standard_id:
-        std_stmt = select(Standard).where(and_(Standard.id == payload.standard_id, Standard.institution_id == institution_id))
-        std = (await db.execute(std_stmt)).scalar_one_or_none()
-        if not std:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Specified Standard not found in this institution.")
+    await validate_library_foreign_keys(
+        db,
+        institution_id,
+        standard_id=payload.standard_id,
+        division_id=payload.division_id,
+    )
+    std = await db.get(Standard, payload.standard_id) if payload.standard_id else None
+    subj_id, canon_id, sm_id = await resolve_subject_lineage(
+        db,
+        payload.subject_id,
+        payload.canonical_subject_id,
+        None,
+        standard_id=payload.standard_id,
+    )
+    subj_name = None
+    if subj_id:
+        s_row = await db.get(Subject, subj_id)
+        subj_name = s_row.name if s_row else None
+    elif canon_id:
+        c_row = await db.get(CanonicalSubject, canon_id)
+        subj_name = c_row.name if c_row else None
 
-    subj = None
-    if payload.subject_id:
-        subj_stmt = select(Subject).where(Subject.id == payload.subject_id)
-        subj = (await db.execute(subj_stmt)).scalar_one_or_none()
-        if not subj:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Specified Subject not found.")
-
-    subj_id, canon_id, sm_id = await resolve_subject_lineage(db, payload.subject_id, None, None)
     is_demo_flag = data_env == "TRAINING"
 
     material = StudyMaterial(
@@ -251,8 +274,15 @@ async def create_study_material(
         is_demo=is_demo_flag,
         data_environment="TRAINING" if is_demo_flag else "PRODUCTION",
     )
-    db.add(material)
-    await db.commit()
+    try:
+        db.add(material)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to save study material due to an invalid academic reference.",
+        )
     await db.refresh(material)
 
     return {
@@ -261,7 +291,7 @@ async def create_study_material(
         "id": material.id,
         "title": material.title,
         "standard_name": std.name if std else None,
-        "subject_name": subj.name if subj else None,
+        "subject_name": subj_name,
     }
 
 
@@ -287,10 +317,22 @@ async def update_study_material(
     if not material:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Study material not found.")
 
+    await validate_library_foreign_keys(
+        db,
+        institution_id,
+        standard_id=payload.standard_id,
+        division_id=payload.division_id,
+    )
     if payload.standard_id is not None:
         material.standard_id = payload.standard_id
-    if payload.subject_id is not None:
-        subj_id, canon_id, sm_id = await resolve_subject_lineage(db, payload.subject_id, None, None)
+    if payload.subject_id is not None or payload.canonical_subject_id is not None:
+        subj_id, canon_id, sm_id = await resolve_subject_lineage(
+            db,
+            payload.subject_id,
+            payload.canonical_subject_id,
+            None,
+            standard_id=material.standard_id,
+        )
         material.subject_id = subj_id
         material.canonical_subject_id = canon_id
         material.subject_mapping_id = sm_id

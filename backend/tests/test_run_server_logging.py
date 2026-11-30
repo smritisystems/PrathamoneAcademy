@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-26
-#  * @updated     2026-11-28
+#  * @updated     2026-11-30
 #  *
 #  * @description Unit tests validating standalone backend rotating logging (5 MB x 5), stdio redirection, Uvicorn dictConfig, and stray root log consolidation.
 #  */
@@ -123,13 +123,23 @@ def test_build_uvicorn_log_config_uses_callable_rotating_handler(tmp_path):
     assert cfg["loggers"]["uvicorn.error"]["propagate"] is False
 
 
-def test_preflight_check_detects_fresh_install_and_writes_audit_log(tmp_path):
+def test_preflight_check_detects_fresh_install_and_writes_audit_log(tmp_path, monkeypatch):
     app_root = tmp_path / "app"
     data_root = tmp_path / "data_root"
     app_root.mkdir(parents=True)
     data_root.mkdir(parents=True)
     backend_dir = Path(__file__).resolve().parents[1]
     json_out = tmp_path / "preflight.json"
+
+    # Clear DATABASE_URL env so diagnose_all sees no existing installation
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("PRATHAM_DATA_ROOT", raising=False)
+
+    # Also clear the pydantic settings cache so env_url is truly empty
+    from app.services.system_integrity_service import SystemIntegrityService
+    from app.core import config as _cfg
+    # Monkeypatch settings.DATABASE_URL to empty string for this test only
+    monkeypatch.setattr(_cfg.settings, "DATABASE_URL", "", raising=False)
 
     code, report = run_server.run_preflight_check(
         app_root,
@@ -169,7 +179,9 @@ def test_preflight_check_detects_pending_migration_and_hardware_mismatch(tmp_pat
     assert len(ordered) >= 2
     previous_rev = ordered[-2]
 
-    async def _fake_inspect(_db_url, _known):
+    from app.services.system_integrity_service import SystemIntegrityService, CORE_TABLES
+
+    async def _fake_inspect_pending(_db_session, _db_url, _known_revs):
         return {
             "reachable": True,
             "postgres_version": "16.6",
@@ -177,8 +189,14 @@ def test_preflight_check_detects_pending_migration_and_hardware_mismatch(tmp_pat
             "current_revisions": [previous_rev],
             "unknown_revisions": [],
             "has_institutions_table": True,
+            "has_users_table": True,
+            "missing_core_tables": [],
+            "existing_tables": list(CORE_TABLES),
             "institutions_count": 1,
             "students_count": 25,
+            "roles_count": 1,
+            "permissions_count": 1,
+            "canonical_subjects_count": 0,
             "license": {
                 "has_artifact": True,
                 "serial_number": "263835371",
@@ -186,9 +204,11 @@ def test_preflight_check_detects_pending_migration_and_hardware_mismatch(tmp_pat
                 "tier": "COMMERCIAL",
                 "status": "ACTIVE",
             },
+            "ledger_parity": None,
+            "error": None,
         }
 
-    monkeypatch.setattr(run_server, "_inspect_database_state", _fake_inspect)
+    monkeypatch.setattr(SystemIntegrityService, "_inspect_live_db", staticmethod(_fake_inspect_pending))
     monkeypatch.setattr(
         "app.core.hardware.get_machine_hardware_fingerprint",
         lambda: "PRATHAM-B347-9CFE-842B-E65C",
@@ -222,7 +242,7 @@ def test_preflight_check_blocks_unknown_alembic_revision(tmp_path, monkeypatch):
     app_root.mkdir(parents=True)
     backend_dir = Path(__file__).resolve().parents[1]
 
-    async def _fake_inspect(_db_url, _known):
+    async def _fake_inspect_unknown(_db_session, _db_url, _known_revs):
         return {
             "reachable": True,
             "postgres_version": "16.6",
@@ -230,12 +250,21 @@ def test_preflight_check_blocks_unknown_alembic_revision(tmp_path, monkeypatch):
             "current_revisions": ["999_unknown_custom_revision"],
             "unknown_revisions": ["999_unknown_custom_revision"],
             "has_institutions_table": True,
+            "has_users_table": True,
+            "missing_core_tables": [],
+            "existing_tables": [],
             "institutions_count": 1,
             "students_count": 0,
+            "roles_count": 1,
+            "permissions_count": 1,
+            "canonical_subjects_count": 0,
             "license": {},
+            "ledger_parity": None,
+            "error": None,
         }
 
-    monkeypatch.setattr(run_server, "_inspect_database_state", _fake_inspect)
+    from app.services.system_integrity_service import SystemIntegrityService
+    monkeypatch.setattr(SystemIntegrityService, "_inspect_live_db", staticmethod(_fake_inspect_unknown))
 
     code, report = run_server.run_preflight_check(
         app_root,
@@ -335,7 +364,7 @@ def test_migrate_only_aborts_without_initdb_when_pg_cluster_missing(tmp_path):
 
     assert code == 1
     assert result["outcome"] == "failed"
-    assert "aborting migration without initdb" in result["reason"].lower()
+    assert "aborting upgrade without re-initialization" in result["reason"].lower()
     assert (data_root / "logs" / "upgrade_audit.jsonl").is_file()
 
 
@@ -371,7 +400,71 @@ def test_start_embedded_postgres_uses_pg_ctl_start_for_elevated_safety(tmp_path,
     assert handle is not None
     assert port == 5432
     assert any("pg_ctl.exe" in cmd[0] and cmd[1] == "start" and "-w" in cmd for cmd in calls)
+    assert any("datastore.log" in str(arg) for cmd in calls for arg in cmd)
     assert not any("postgres.exe" in cmd[0] for cmd in calls)
+    assert (data_root / "logs" / "datastore.log").is_file()
     assert handle.poll() is None
     handle.terminate()
     assert any("pg_ctl.exe" in cmd[0] and cmd[1] == "stop" for cmd in calls)
+
+
+def test_resolve_logs_dir_prefers_writable_app_logs_and_falls_back_to_localappdata(tmp_path, monkeypatch):
+    app_root = tmp_path / "ProgramFilesApp"
+    local_app = tmp_path / "LocalAppData"
+    (app_root / "logs").mkdir(parents=True)
+    data_root = local_app / "PrathamOneEduOS"
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app))
+    monkeypatch.delenv("PRATHAM_LOGS_DIR", raising=False)
+
+    # 1. Writable <app>\logs\ (e.g., Inno Setup Users-Modify ACL) wins first
+    resolved = run_server._resolve_logs_dir(app_root, data_root)
+    assert resolved == app_root / "logs"
+
+    # 2. If <app>\logs\ is read-only / unwritable, falls back automatically to %LOCALAPPDATA%\PrathamOneEduOS\logs
+    orig_writable = run_server._is_dir_writable
+    monkeypatch.setattr(
+        run_server,
+        "_is_dir_writable",
+        lambda p: False if str(p).startswith(str(app_root)) else orig_writable(p),
+    )
+    fallback = run_server._resolve_logs_dir(app_root, data_root, create_app_logs=True)
+    assert fallback == local_app / "PrathamOneEduOS" / "logs"
+
+
+def test_core_service_and_integrity_audit_logs_scrub_secrets(tmp_path, monkeypatch):
+    logs_dir = tmp_path / "logs"
+    log_path = logs_dir / "core_service.log"
+    monkeypatch.setattr(run_server, "_ROTATING_LOG_HANDLER", None)
+
+    run_server._configure_rotating_logging(log_path)
+    handler = run_server._get_rotating_handler(log_path)
+    try:
+        logging.getLogger("app").info(
+            "Booting db=postgresql+asyncpg://postgres:SuperSecret99@127.0.0.1:5433/app "
+            "PRATHAM_DESKTOP_TOKEN=tok_abc123 Authorization=Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"
+        )
+        handler.flush()
+        core_text = log_path.read_text(encoding="utf-8")
+        assert "SuperSecret99" not in core_text
+        assert "tok_abc123" not in core_text
+        assert "eyJhbGciOi" not in core_text
+        assert "[REDACTED]" in core_text
+
+        audit_path = run_server._append_integrity_audit_event(
+            logs_dir,
+            {
+                "actor": "launcher",
+                "operation": "repair",
+                "secret_key": "do_not_leak_secret",
+                "reason": "Checked DB postgresql+asyncpg://postgres:PwLeak1@127.0.0.1:5433/db token=abc999",
+            },
+        )
+        audit_text = audit_path.read_text(encoding="utf-8")
+        assert "do_not_leak_secret" not in audit_text
+        assert "PwLeak1" not in audit_text
+        assert "abc999" not in audit_text
+        assert "[REDACTED]" in audit_text
+    finally:
+        if run_server._ROTATING_LOG_HANDLER is not None:
+            run_server._ROTATING_LOG_HANDLER.close()
+            run_server._ROTATING_LOG_HANDLER = None

@@ -11,7 +11,7 @@
 ;  *
 ;  * @version     1.0.0
 ;  * @created     2026-11-15
-;  * @updated     2026-11-25
+;  * @updated     2026-11-30
 ;  *
 ;  * @description Inno Setup Script: Packages PrathamOne EduOS, embedded PostgreSQL 16,
 ;  *              Python backend runtime, and compiled React SPA into a single zero-knowledge installer.
@@ -20,10 +20,10 @@
 #define MyAppName "PrathamOne EduOS"
 #define MyAppDirName "PrathamOneEduOS"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.197.0"
+  #define MyAppVersion "1.198.0"
 #endif
 #ifndef MyAppFileVersion
-  #define MyAppFileVersion "1.197.0.0"
+  #define MyAppFileVersion "1.198.0.0"
 #endif
 #ifndef MyOutputBaseFilename
   #ifdef UseReleasePayload
@@ -78,6 +78,13 @@ Name: "installrootca"; Description: "Install local SSL certificate for trusted H
 
 [Dirs]
 Name: "{app}"
+; Runtime logs directory in app root (Users-Modify lets non-admin users write logs; falls back to %LOCALAPPDATA%\PrathamOneEduOS\logs\ if read-only)
+Name: "{app}\logs"; Permissions: users-modify
+; Institute Templates, Bulk Import Samples & Exports Workspace (user edits preserved across upgrades via onlyifdoesntexist)
+Name: "{app}\share"
+Name: "{app}\share\templates"
+Name: "{app}\share\imports"
+Name: "{app}\share\exports"
 Name: "{code:GetWritableDataRoot}"
 Name: "{code:GetWritableDataRoot}\data"
 Name: "{code:GetWritableDataRoot}\backups"
@@ -85,8 +92,8 @@ Name: "{code:GetWritableDataRoot}\logs"
 
 [Files]
 #ifdef UseReleasePayload
-; Self-contained Windows Release Payload (Nuitka standalone backend + Cython .pyd + WebView2 C# shell + PostgreSQL + React SPA)
-Source: "..\build_staging\release_payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Self-contained Windows Release Payload (exclude share\ here so user-modified share\ files are preserved via onlyifdoesntexist below)
+Source: "..\build_staging\release_payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "share\*"
 #else
 ; Branding and Icon Assets
 Source: "assets\app_icon.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
@@ -138,7 +145,13 @@ Source: "files\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "files\runtimes\*"; DestDir: "{app}\runtimes"; Flags: ignoreversion recursesubdirs createallsubdirs
 #endif
 
+; Institute Templates & Bulk Import Samples (Rule 013: onlyifdoesntexist preserves user-modified files across upgrades)
+Source: "share\imports\students_import_sample.csv"; DestDir: "{app}\share\imports"; Flags: onlyifdoesntexist
+Source: "share\imports\fee_structure_sample.csv"; DestDir: "{app}\share\imports"; Flags: onlyifdoesntexist
+Source: "share\imports\staff_import_sample.csv"; DestDir: "{app}\share\imports"; Flags: onlyifdoesntexist
+
 [InstallDelete]
+; NOTE (Rule 013): unins000 & InstallDelete NEVER delete user backups\, data\, logs\, or share\.
 Type: files; Name: "{app}\assets\Splash.gif"
 
 [Icons]
@@ -1278,6 +1291,7 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+{ Rule 013: unins000 never deletes user backups\, share\, logs\, or silent data\; DataDir deletion requires interactive consent. }
 var
   BackupDir: String;
   DataDir: String;

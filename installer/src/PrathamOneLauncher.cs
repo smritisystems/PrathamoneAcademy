@@ -11,7 +11,7 @@
 //  *
 //  * @version     1.0.0
 //  * @created     2026-11-15
-//  * @updated     2026-11-25
+//  * @updated     2026-11-30
 //  *
 //  * @description Native Windows desktop application using Microsoft Edge WebView2.
 //  *              Features a branded native splash screen, hardened CoreWebView2 settings,
@@ -40,8 +40,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Smritisys & AITDL Networks")]
 [assembly: AssemblyProduct("PrathamOne EduOS")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 PrathamOne EduOS")]
-[assembly: AssemblyVersion("1.197.0.0")]
-[assembly: AssemblyFileVersion("1.197.0.0")]
+[assembly: AssemblyVersion("1.198.0.0")]
+[assembly: AssemblyFileVersion("1.198.0.0")]
 
 namespace PrathamOne
 {
@@ -51,12 +51,136 @@ namespace PrathamOne
         private static readonly object logFileLock = new object();
         internal const long MaxLogBytes = 5L * 1024 * 1024;
         internal const int LauncherLogBackups = 5;
+        internal const int CoreServiceLogBackups = 5;
+        internal const int DatastoreLogBackups = 5;
+        internal const int IntegrityAuditBackups = 5;
         internal const int FrontendLogBackups = 3;
+
+        internal static string ScrubSecrets(string rawText)
+        {
+            if (string.IsNullOrEmpty(rawText)) return "";
+            string clean = rawText;
+            // Redact DB connection passwords (postgresql+asyncpg://user:pass@host)
+            clean = Regex.Replace(clean, @"(?i)(postgres(?:ql)?(?:\+\w+)?://[^:\s/]+:)([^@\s]+)(@)", "$1[REDACTED]$3");
+            // Redact Bearer tokens and JWTs
+            clean = Regex.Replace(clean, @"\bBearer\s+[A-Za-z0-9\-._~+/]+=*", "Bearer [REDACTED]", RegexOptions.IgnoreCase);
+            clean = Regex.Replace(clean, @"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?", "[REDACTED_JWT]");
+            // Redact secret/key/password/token values in CLI args, env vars, key=value, and JSON pairs
+            clean = Regex.Replace(
+                clean,
+                @"(?i)([""']?(?:secret[_-]?key|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|token|desktop[_-]?token|pratham_desktop_token|credential|recovery[_-]?secret|signing[_-]?key)[""']?\s*[:=]\s*[""']?)([^\s""',;}\]]+)",
+                "$1[REDACTED]"
+            );
+            return clean;
+        }
+
+        internal static string EscapeJsonString(string value)
+        {
+            if (value == null) return "";
+            StringBuilder sb = new StringBuilder(value.Length + 16);
+            foreach (char ch in value)
+            {
+                switch (ch)
+                {
+                    case '\\': sb.Append("\\\\"); break;
+                    case '"': sb.Append("\\\""); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:
+                        if (ch < 32)
+                            sb.Append("\\u").Append(((int)ch).ToString("x4"));
+                        else
+                            sb.Append(ch);
+                        break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        internal static bool IsDirectoryWritableProbe(string dirPath)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(dirPath) || !Directory.Exists(dirPath)) return false;
+                string probeFile = Path.Combine(dirPath, ".pratham_log_probe_" + Process.GetCurrentProcess().Id + ".tmp");
+                File.WriteAllText(probeFile, "ok", Encoding.UTF8);
+                File.Delete(probeFile);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static string ResolveWritableLogsDir(string installDir, string dataRoot)
+        {
+            try
+            {
+                string envLogs = Environment.GetEnvironmentVariable("PRATHAM_LOGS_DIR");
+                if (!string.IsNullOrWhiteSpace(envLogs))
+                {
+                    string trimmed = envLogs.Trim();
+                    try { Directory.CreateDirectory(trimmed); } catch { }
+                    if (IsDirectoryWritableProbe(trimmed))
+                    {
+                        return trimmed;
+                    }
+                }
+
+                // 1. Prefer <app>\logs\ (granted Users-Modify by Inno Setup; also writable on non-C drives)
+                if (!string.IsNullOrWhiteSpace(installDir))
+                {
+                    string appLogs = Path.Combine(installDir, "logs");
+                    if (!Directory.Exists(appLogs) && IsDirectoryWritableProbe(installDir))
+                    {
+                        try { Directory.CreateDirectory(appLogs); } catch { }
+                    }
+                    if (IsDirectoryWritableProbe(appLogs))
+                    {
+                        return appLogs;
+                    }
+                }
+            }
+            catch { }
+
+            // 2. Automatic UAC fallback to %LOCALAPPDATA%\PrathamOneEduOS\logs\ when <app> is read-only
+            string localFallback = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "PrathamOneEduOS",
+                "logs"
+            );
+            try { Directory.CreateDirectory(localFallback); } catch { }
+            if (IsDirectoryWritableProbe(localFallback) || string.IsNullOrWhiteSpace(dataRoot))
+            {
+                return localFallback;
+            }
+            return Path.Combine(dataRoot, "logs");
+        }
+
+        internal static void AppendIntegrityAudit(string logsDir, string eventType, string message, string outcome = "info", string actor = "launcher")
+        {
+            try
+            {
+                string auditPath = Path.Combine(logsDir, "integrity_audit.jsonl");
+                string scrubbed = ScrubSecrets(message ?? "");
+                string jsonLine =
+                    "{\"timestamp\":\"" + DateTime.UtcNow.ToString("o") + "\"" +
+                    ",\"actor\":\"" + EscapeJsonString(actor ?? "launcher") + "\"" +
+                    ",\"event\":\"" + EscapeJsonString(eventType ?? "event") + "\"" +
+                    ",\"outcome\":\"" + EscapeJsonString(outcome ?? "info") + "\"" +
+                    ",\"message\":\"" + EscapeJsonString(scrubbed) + "\"}";
+                AppendRotatingLog(auditPath, jsonLine, IntegrityAuditBackups);
+            }
+            catch { }
+        }
 
         internal static void AppendRotatingLog(string logFilePath, string line, int maxBackups)
         {
             try
             {
+                string safeLine = ScrubSecrets(line ?? "");
                 lock (logFileLock)
                 {
                     string dir = Path.GetDirectoryName(logFilePath);
@@ -80,18 +204,19 @@ namespace PrathamOne
                         }
                     }
 
-                    File.AppendAllText(logFilePath, line + Environment.NewLine, Encoding.UTF8);
+                    File.AppendAllText(logFilePath, safeLine + Environment.NewLine, Encoding.UTF8);
                 }
             }
             catch { }
         }
 
-        internal static void CleanStrayRootLogs(string installDir, string activeDataRoot)
+        internal static void CleanStrayRootLogs(string installDir, string activeDataRoot, string activeLogsDir = null)
         {
             try
             {
-                string activeLogsDir = Path.GetFullPath(Path.Combine(activeDataRoot, "logs"))
-                    .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string normLogsDir = Path.GetFullPath(
+                    !string.IsNullOrWhiteSpace(activeLogsDir) ? activeLogsDir : Path.Combine(activeDataRoot, "logs")
+                ).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                 string[] candidateDirs = new string[]
                 {
                     installDir,
@@ -100,6 +225,9 @@ namespace PrathamOne
                 };
                 string[] logNames = new string[]
                 {
+                    "core_service" + ".log",
+                    "datastore" + ".log",
+                    "integrity_audit" + ".jsonl",
                     "backend_server" + ".log",
                     "launcher" + ".log",
                     "frontend_errors" + ".log"
@@ -109,7 +237,7 @@ namespace PrathamOne
                 {
                     if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
                     string normDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    if (string.Equals(normDir, activeLogsDir, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.Equals(normDir, normLogsDir, StringComparison.OrdinalIgnoreCase)) continue;
 
                     foreach (string name in logNames)
                     {
@@ -174,9 +302,9 @@ namespace PrathamOne
         {
             string appDir = AppDomain.CurrentDomain.BaseDirectory;
             string dataRoot = ResolveWritableDataRoot(appDir);
-            string logDir = Path.Combine(dataRoot, "logs");
+            string logDir = ResolveWritableLogsDir(appDir, dataRoot);
             try { Directory.CreateDirectory(logDir); } catch { }
-            CleanStrayRootLogs(appDir, dataRoot);
+            CleanStrayRootLogs(appDir, dataRoot, logDir);
             string logPath = Path.Combine(logDir, "launcher.log");
 
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -251,6 +379,7 @@ namespace PrathamOne
         private int appPort = 2026;
         private string appDir;
         private string dataRoot;
+        private string logsDir;
         private string desktopToken;
         private int healthCheckAttempts = 0;
         private int initialNavRetries = 0;
@@ -275,9 +404,10 @@ namespace PrathamOne
         {
             appDir = AppDomain.CurrentDomain.BaseDirectory;
             dataRoot = Program.ResolveWritableDataRoot(appDir);
-            try { Directory.CreateDirectory(Path.Combine(dataRoot, "logs")); } catch { }
+            logsDir = Program.ResolveWritableLogsDir(appDir, dataRoot);
+            try { Directory.CreateDirectory(logsDir); } catch { }
             desktopToken = GenerateDesktopToken();
-            LogInfo("[MAINWINDOW] Constructor started.");
+            LogInfo("[MAINWINDOW] Constructor started (logsDir=" + logsDir + ").");
 
             ServicePointManager.ServerCertificateValidationCallback = (sender, cert, chain, sslPolicyErrors) => true;
             try
@@ -299,13 +429,29 @@ namespace PrathamOne
 
         private void LogInfo(string msg)
         {
-            string logFile = Path.Combine(dataRoot, "logs", "launcher.log");
+            string activeDir = !string.IsNullOrEmpty(logsDir) ? logsDir : Path.Combine(dataRoot, "logs");
+            string logFile = Path.Combine(activeDir, "launcher.log");
             Program.AppendRotatingLog(logFile, DateTime.Now.ToString("HH:mm:ss.fff") + " " + msg, Program.LauncherLogBackups);
+        }
+
+        private void LogCoreService(string msg)
+        {
+            string activeDir = !string.IsNullOrEmpty(logsDir) ? logsDir : Path.Combine(dataRoot, "logs");
+            string logFile = Path.Combine(activeDir, "core_service.log");
+            Program.AppendRotatingLog(logFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " [LAUNCHER] " + msg, Program.CoreServiceLogBackups);
+        }
+
+        private void LogDatastore(string msg)
+        {
+            string activeDir = !string.IsNullOrEmpty(logsDir) ? logsDir : Path.Combine(dataRoot, "logs");
+            string logFile = Path.Combine(activeDir, "datastore.log");
+            Program.AppendRotatingLog(logFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " [LAUNCHER] " + msg, Program.DatastoreLogBackups);
         }
 
         private void LogFrontendError(string sanitizedJson)
         {
-            string logFile = Path.Combine(dataRoot, "logs", "frontend_errors.log");
+            string activeDir = !string.IsNullOrEmpty(logsDir) ? logsDir : Path.Combine(dataRoot, "logs");
+            string logFile = Path.Combine(activeDir, "frontend_errors.log");
             string cleanLine = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " [FRONTEND] " + sanitizedJson;
             Program.AppendRotatingLog(logFile, cleanLine, Program.FrontendLogBackups);
         }
@@ -314,8 +460,7 @@ namespace PrathamOne
         {
             if (string.IsNullOrWhiteSpace(rawJson)) return "";
             string singleLine = rawJson.Replace("\r", " ").Replace("\n", " ").Trim();
-            singleLine = Regex.Replace(singleLine, @"\bBearer\s+[A-Za-z0-9\-._~+/]+=*", "Bearer [REDACTED]", RegexOptions.IgnoreCase);
-            singleLine = Regex.Replace(singleLine, @"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?", "[REDACTED_JWT]");
+            singleLine = Program.ScrubSecrets(singleLine);
             singleLine = Regex.Replace(singleLine, @"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b", "[REDACTED_UID]");
             if (singleLine.Length > 4096)
             {
@@ -488,7 +633,7 @@ namespace PrathamOne
 
             // Footer Label
             lblSplashFooter = new Label();
-            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.197.0";
+            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.198.0";
             lblSplashFooter.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular);
             lblSplashFooter.ForeColor = Color.FromArgb(130, 150, 172);
             lblSplashFooter.BackColor = SplashCanvasColor;
@@ -956,6 +1101,7 @@ namespace PrathamOne
                         if (string.IsNullOrEmpty(preRec)) preRec = (preExit == 3) ? "RECOVERY_REQUIRED" : "MANUAL_INTERVENTION";
                         if (string.IsNullOrEmpty(preReason)) preReason = "Pre-flight integrity verification requires guided recovery before launching.";
                         LogInfo("[INTEGRITY] Pre-flight halted boot (" + preRec + "): " + preReason);
+                        Program.AppendIntegrityAudit(logsDir, "preflight_halted", preRec + ": " + preReason, "blocked");
                         ShowRecoveryPanel(preRec, preReason, preJson);
                         return;
                     }
@@ -964,6 +1110,7 @@ namespace PrathamOne
                 if (File.Exists(standaloneBackendExe))
                 {
                     LogInfo("[SERVICES] Spawning standalone native backend: " + standaloneBackendExe);
+                    LogCoreService("Spawning standalone backend process (logsDir=" + logsDir + ")");
                     ProcessStartInfo psi = new ProcessStartInfo();
                     psi.FileName = standaloneBackendExe;
                     psi.Arguments = "--no-browser --host 127.0.0.1";
@@ -973,6 +1120,7 @@ namespace PrathamOne
                     psi.WindowStyle = ProcessWindowStyle.Hidden;
                     psi.EnvironmentVariables["PRATHAM_APP_ROOT"] = appDir;
                     psi.EnvironmentVariables["PRATHAM_DATA_ROOT"] = dataRoot;
+                    psi.EnvironmentVariables["PRATHAM_LOGS_DIR"] = logsDir;
                     psi.EnvironmentVariables["PRATHAM_ENV_FILE"] = Path.Combine(dataRoot, ".env");
                     psi.EnvironmentVariables["HOUSEKEEPING_BACKUPS_DIR"] = Path.Combine(dataRoot, "backups");
                     psi.EnvironmentVariables["HOUSEKEEPING_LEGACY_BACKUPS_DIR"] = Path.Combine(dataRoot, "data", "backups");
@@ -1015,6 +1163,9 @@ namespace PrathamOne
                         psi.CreateNoWindow = true;
                         psi.UseShellExecute = false;
                         psi.WindowStyle = ProcessWindowStyle.Hidden;
+                        psi.EnvironmentVariables["PRATHAM_APP_ROOT"] = appDir;
+                        psi.EnvironmentVariables["PRATHAM_DATA_ROOT"] = dataRoot;
+                        psi.EnvironmentVariables["PRATHAM_LOGS_DIR"] = logsDir;
                         if (!string.IsNullOrEmpty(desktopToken))
                         {
                             psi.EnvironmentVariables["PRATHAM_DESKTOP_TOKEN"] = desktopToken;
@@ -1022,6 +1173,7 @@ namespace PrathamOne
 
                         backendProcess = Process.Start(psi);
                         LogInfo("[SERVICES] Backend supervisor spawned. PID=" + (backendProcess != null ? backendProcess.Id.ToString() : "null"));
+                        LogCoreService("Python launcher spawned PID=" + (backendProcess != null ? backendProcess.Id.ToString() : "null"));
                     }
                     else
                     {
@@ -1043,6 +1195,7 @@ namespace PrathamOne
                     if (backendProcess != null && backendProcess.HasExited)
                     {
                         LogInfo("[SERVICES ERROR] Backend exited prematurely with code " + backendProcess.ExitCode);
+                        LogCoreService("Backend exited prematurely with exit code " + backendProcess.ExitCode);
                         int crashExit;
                         string crashJson;
                         RunBackendUtility("--integrity-check", out crashExit, out crashJson);
@@ -1050,6 +1203,7 @@ namespace PrathamOne
                         string rsn = ExtractJsonField(crashJson, "reason");
                         if (string.IsNullOrEmpty(rec)) rec = "BACKEND_START_FAILED";
                         if (string.IsNullOrEmpty(rsn)) rsn = "Backend service exited unexpectedly (code " + backendProcess.ExitCode + ").";
+                        Program.AppendIntegrityAudit(logsDir, "backend_premature_exit", rec + ": " + rsn, "failed");
                         ShowRecoveryPanel(rec, rsn, crashJson);
                         return;
                     }
@@ -1098,6 +1252,7 @@ namespace PrathamOne
                     string rsn = ExtractJsonField(timeoutJson, "reason");
                     if (string.IsNullOrEmpty(rec)) rec = "STARTUP_TIMEOUT";
                     if (string.IsNullOrEmpty(rsn)) rsn = "PrathamOne Data Vault and web services did not respond within 120 seconds.";
+                    Program.AppendIntegrityAudit(logsDir, "startup_timeout", rec + ": " + rsn, "failed");
                     ShowRecoveryPanel(rec, rsn, timeoutJson);
                 }
             }
@@ -1335,6 +1490,7 @@ namespace PrathamOne
                 psi.RedirectStandardError = true;
                 psi.EnvironmentVariables["PRATHAM_APP_ROOT"] = appDir;
                 psi.EnvironmentVariables["PRATHAM_DATA_ROOT"] = dataRoot;
+                psi.EnvironmentVariables["PRATHAM_LOGS_DIR"] = !string.IsNullOrEmpty(logsDir) ? logsDir : Path.Combine(dataRoot, "logs");
                 psi.EnvironmentVariables["PRATHAM_ENV_FILE"] = Path.Combine(dataRoot, ".env");
                 psi.EnvironmentVariables["HOUSEKEEPING_BACKUPS_DIR"] = Path.Combine(dataRoot, "backups");
                 string dsBinDir = Path.Combine(appDir, @"runtime\datastore\bin");
@@ -1564,22 +1720,15 @@ namespace PrathamOne
         {
             try
             {
-                string auditLog = Path.Combine(dataRoot, @"logs\upgrade_audit.jsonl");
-                string backendLog = Path.Combine(dataRoot, @"logs\backend_server.log");
-                string logsDir = Path.Combine(dataRoot, "logs");
-                if (File.Exists(auditLog))
+                string targetLogsDir = !string.IsNullOrEmpty(logsDir)
+                    ? logsDir
+                    : Program.ResolveWritableLogsDir(appDir, dataRoot);
+                if (!Directory.Exists(targetLogsDir))
                 {
-                    Process.Start("notepad.exe", "\"" + auditLog + "\"");
+                    Directory.CreateDirectory(targetLogsDir);
                 }
-                else if (File.Exists(backendLog))
-                {
-                    Process.Start("notepad.exe", "\"" + backendLog + "\"");
-                }
-                else
-                {
-                    Directory.CreateDirectory(logsDir);
-                    Process.Start("explorer.exe", "\"" + logsDir + "\"");
-                }
+                Process.Start("explorer.exe", "\"" + targetLogsDir + "\"");
+                LogInfo("[RECOVERY] Opened diagnostics logs folder: " + targetLogsDir);
             }
             catch (Exception ex)
             {
@@ -1712,6 +1861,7 @@ namespace PrathamOne
                     : appDataDir;
                 if (File.Exists(dsCtl) && Directory.Exists(dataDir))
                 {
+                    LogDatastore("Stopping PrathamOne Data Vault cleanly (dataDir=" + dataDir + ")");
                     ProcessStartInfo psi = new ProcessStartInfo();
                     psi.FileName = dsCtl;
                     psi.Arguments = "stop -D \"" + dataDir + "\" -m fast";
@@ -1719,10 +1869,17 @@ namespace PrathamOne
                     psi.UseShellExecute = false;
                     psi.WindowStyle = ProcessWindowStyle.Hidden;
                     Process p = Process.Start(psi);
-                    if (p != null) p.WaitForExit(8000);
+                    if (p != null)
+                    {
+                        p.WaitForExit(8000);
+                        LogDatastore("PrathamOne Data Vault stop completed (exit=" + (p.HasExited ? p.ExitCode.ToString() : "timeout") + ")");
+                    }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogDatastore("Data Vault shutdown warning: " + ex.Message);
+            }
         }
     }
 }

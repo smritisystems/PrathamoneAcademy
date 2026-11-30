@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-29
-#  * @updated     2026-11-29
+#  * @updated     2026-11-30
 #  *
 #  * @description Comprehensive integration tests for unified Digital Library (SHA-256 dedup, PyMuPDF thumbnails/watermarking, HTTP 206 streaming, Rule 011 multi-scopes, Student Portal isolation, playlists, progress/bookmarks/notes, persisted policies, and Reading Homework bridge).
 #  */
@@ -29,7 +29,7 @@ from app.models.division import Division
 from app.models.enrollment import StudentEnrollment
 from app.models.standard import Standard
 from app.models.student import Student
-from app.models.subject import Subject
+from app.models.subject import CanonicalSubject, Subject, SubjectMapping
 from app.models.user import Role, User
 
 
@@ -375,3 +375,193 @@ async def test_library_collections_policies_engagement_and_homework_bridge(
         )
     ).scalar_one()
     assert rec_row.submission_status == "submitted"
+
+
+@pytest.mark.asyncio
+async def test_library_upload_canonical_only_subject_and_fk_validation(
+    client, db, auth_headers, test_institution, test_academic_year, tmp_path, monkeypatch
+):
+    """
+    Regression test for Desktop EXE 500 bug:
+    - Consolidated `/api/v1/subjects/` returns canonical_subjects.id as `id` when no legacy Subject row exists.
+    - Uploading/linking/filtering/updating/creating collections with a canonical-only subject_id OR explicit
+      canonical_subject_id must succeed with 201/200 (never ForeignKeyViolationError 500), and invalid FKs must
+      return clean 4xx without leaving orphan files on disk.
+    """
+    from sqlalchemy import func, select, text
+
+    monkeypatch.setenv("LIBRARY_UPLOAD_ROOT", str(tmp_path / "lib_canon_store"))
+    inst_id = test_institution.id
+    suffix = uuid.uuid4().hex[:6]
+
+    std8 = Standard(institution_id=inst_id, name=f"Standard 8 {suffix}", level=8, is_active=True)
+    std10 = Standard(institution_id=inst_id, name=f"Standard 10 Demo {suffix}", level=10, is_active=True)
+    db.add_all([std8, std10])
+    await db.flush()
+
+    div8 = Division(standard_id=std8.id, name="A", code=f"STD8A_{suffix}", is_active=True)
+    demo_subj = Subject(standard_id=std10.id, name=f"Mathematics Demo {suffix}", code=f"MDEMO_{suffix}", is_active=True)
+    db.add_all([div8, demo_subj])
+    await db.flush()
+
+    # Ensure new canonical_subjects IDs exceed any existing subjects.id (reproduces Desktop EXE where English=6 has no subjects row)
+    max_subj_id = (await db.execute(select(func.coalesce(func.max(Subject.id), 0)))).scalar() or 0
+    await db.execute(
+        text("SELECT setval(pg_get_serial_sequence('canonical_subjects', 'id'), :next_val, true)"),
+        {"next_val": int(max_subj_id) + 50},
+    )
+
+    canon_math = CanonicalSubject(
+        institution_id=inst_id,
+        name=f"LibCanonMath {suffix}",
+        code=f"LCMATH_{suffix}",
+        category="Core",
+        is_active=True,
+    )
+    canon_eng = CanonicalSubject(
+        institution_id=inst_id,
+        name=f"LibCanonEnglish {suffix}",
+        code=f"LCENG_{suffix}",
+        category="Languages",
+        is_active=True,
+    )
+    db.add_all([canon_math, canon_eng])
+    await db.flush()
+
+    # Desktop SubjectMapping has legacy_subject_id=None
+    sm_eng = SubjectMapping(
+        canonical_subject_id=canon_eng.id,
+        standard_id=std8.id,
+        display_name=canon_eng.name,
+        legacy_subject_id=None,
+        is_active=True,
+    )
+    sm_math = SubjectMapping(
+        canonical_subject_id=canon_math.id,
+        standard_id=std8.id,
+        display_name=canon_math.name,
+        legacy_subject_id=None,
+        is_active=True,
+    )
+    db.add_all([sm_eng, sm_math])
+    await db.commit()
+
+    pdf_bytes = _build_sample_pdf_bytes("Class 8 English Textbook Unit 1")
+
+    # 1. Exact Desktop EXE bug reproduction: caller sends canonical ID inside `subject_id` where no Subject row exists
+    up_res = await client.post(
+        "/api/v1/library/items/upload",
+        headers=auth_headers,
+        params={"institution_id": inst_id},
+        files={"file": ("english_textbook.pdf", pdf_bytes, "application/pdf")},
+        data={
+            "title": "Class 8 English Textbook",
+            "standard_id": str(std8.id),
+            "subject_id": str(canon_eng.id),
+            "resource_kind": "ebook",
+            "file_type": "Notes",
+        },
+    )
+    assert up_res.status_code == 201, up_res.text
+    item = up_res.json()["item"]
+    assert item["subject_id"] is None
+    assert item["canonical_subject_id"] == canon_eng.id
+    assert item["subject_mapping_id"] == sm_eng.id
+    assert item["subject_name"] == canon_eng.name
+
+    # 2. Filtering via subject_id=<canon_eng.id> in repository AND student-portal must find and name it canon_eng.name
+    list_res = await client.get(
+        "/api/v1/library/items",
+        headers=auth_headers,
+        params={"institution_id": inst_id, "subject_id": canon_eng.id},
+    )
+    assert list_res.status_code == 200
+    assert any(it["id"] == item["id"] for it in list_res.json()["items"])
+
+    _stu, stu_headers = await _create_student_with_token(
+        client, db, inst_id, std8.id, div8.id, test_academic_year.id, is_demo=False
+    )
+    portal_res = await client.get(
+        "/api/v1/student-portal/study-materials",
+        headers=stu_headers,
+        params={"subject_id": canon_eng.id},
+    )
+    assert portal_res.status_code == 200
+    matched_portal = next((m for m in portal_res.json()["materials"] if m["id"] == item["id"]), None)
+    assert matched_portal is not None
+    assert matched_portal["subject_name"] == canon_eng.name
+
+    # 3. ID collision safety: explicit canonical_subject_id + colliding subject_id from another standard must not attach demo_subj
+    up_math = await client.post(
+        "/api/v1/library/items/upload",
+        headers=auth_headers,
+        params={"institution_id": inst_id},
+        files={"file": ("math8.pdf", _build_sample_pdf_bytes("Std 8 Mathematics"), "application/pdf")},
+        data={
+            "title": "Class 8 Math Workbook",
+            "standard_id": str(std8.id),
+            "subject_id": str(demo_subj.id),
+            "canonical_subject_id": str(canon_math.id),
+            "resource_kind": "notes",
+        },
+    )
+    assert up_math.status_code == 201, up_math.text
+    math_item = up_math.json()["item"]
+    assert math_item["canonical_subject_id"] == canon_math.id
+    assert math_item["subject_mapping_id"] == sm_math.id
+    assert math_item["subject_id"] is None
+    assert math_item["subject_name"] == canon_math.name
+
+    # 4. Link item, update item, playlist collection, and legacy /study-materials alias with canonical-only ID
+    link_res = await client.post(
+        "/api/v1/library/items",
+        headers=auth_headers,
+        params={"institution_id": inst_id},
+        json={
+            "standard_id": std8.id,
+            "subject_id": canon_eng.id,
+            "title": "Grammar Video Guide",
+            "file_url": "https://cdn.example.com/grammar.mp4",
+            "resource_kind": "video",
+        },
+    )
+    assert link_res.status_code == 201, link_res.text
+    assert link_res.json()["item"]["canonical_subject_id"] == canon_eng.id
+
+    col_res = await client.post(
+        "/api/v1/library/collections",
+        headers=auth_headers,
+        params={"institution_id": inst_id},
+        json={"title": "Class 8 English Pack", "standard_id": std8.id, "subject_id": canon_eng.id},
+    )
+    assert col_res.status_code == 201, col_res.text
+
+    upd_res = await client.put(
+        f"/api/v1/library/items/{link_res.json()['item']['id']}",
+        headers=auth_headers,
+        params={"institution_id": inst_id},
+        json={"canonical_subject_id": canon_math.id},
+    )
+    assert upd_res.status_code == 200
+    assert upd_res.json()["item"]["canonical_subject_id"] == canon_math.id
+    assert upd_res.json()["item"]["subject_id"] is None
+
+    # 5. Invalid subject_id must return 404 (not 500) and leave ZERO orphan blobs on disk
+    bad_bytes = _build_sample_pdf_bytes("Should Not Persist Orphan Blob")
+    import hashlib
+
+    bad_sha = hashlib.sha256(bad_bytes).hexdigest()
+    bad_res = await client.post(
+        "/api/v1/library/items/upload",
+        headers=auth_headers,
+        params={"institution_id": inst_id},
+        files={"file": ("orphan_test.pdf", bad_bytes, "application/pdf")},
+        data={
+            "title": "Invalid Subject Test",
+            "standard_id": str(std8.id),
+            "subject_id": "99999999",
+        },
+    )
+    assert bad_res.status_code == 404
+    orphan_blob = Path(tmp_path / "lib_canon_store" / "sha256" / bad_sha[:2] / bad_sha[2:4] / f"{bad_sha}.pdf")
+    assert not orphan_blob.exists()

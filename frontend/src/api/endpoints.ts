@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-29
+ * @updated     2026-11-30
  *
  * @description Centralized API client functions mapping all backend endpoints for academic, fees, and students.
  */
@@ -1744,6 +1744,7 @@ export const libraryApi = {
     standard_id?: number | null
     division_id?: number | null
     subject_id?: number | null
+    canonical_subject_id?: number | null
     exam_track?: string
   }) => apiClient.post<{ success: boolean; id: number; title: string }>('/library/collections', data),
 

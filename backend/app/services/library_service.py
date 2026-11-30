@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-29
-#  * @updated     2026-11-29
+#  * @updated     2026-11-30
 #  *
 #  * @description Domain service for unified Digital Library binary storage (PRATHAM_DATA_ROOT), SHA-256 deduplication, PyMuPDF indexing/thumbnails/watermarking, HTTP 206 streaming, multi-batch scope resolution, and policy management.
 #  */
@@ -33,6 +33,9 @@ from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.academic_year import AcademicYear
+from app.models.board import Board
+from app.models.division import Division
 from app.models.enrollment import StudentEnrollment
 from app.models.library import (
     LibraryAccessLog,
@@ -43,6 +46,7 @@ from app.models.library import (
 )
 from app.models.portal import StudyMaterial
 from app.models.settings import InstitutionSetting, SettingAuditLog
+from app.models.standard import Standard
 from app.models.student import Student
 from app.models.subject import CanonicalSubject, Subject, SubjectMapping
 from app.models.user import User
@@ -459,43 +463,377 @@ async def validate_teacher_library_scope(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
 
 
+async def _lookup_subject_mapping(
+    db: AsyncSession,
+    canon_id: int,
+    standard_id: Optional[int] = None,
+    board_id: Optional[int] = None,
+) -> Optional[SubjectMapping]:
+    """Select the best matching SubjectMapping for a canonical subject, preferring standard & board context."""
+    if standard_id is not None and board_id is not None:
+        sm = (
+            await db.execute(
+                select(SubjectMapping)
+                .where(
+                    SubjectMapping.canonical_subject_id == canon_id,
+                    SubjectMapping.standard_id == standard_id,
+                    SubjectMapping.board_id == board_id,
+                    SubjectMapping.is_active == True,
+                )
+                .order_by(SubjectMapping.id.asc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if sm:
+            return sm
+
+    if standard_id is not None:
+        sm = (
+            await db.execute(
+                select(SubjectMapping)
+                .where(
+                    SubjectMapping.canonical_subject_id == canon_id,
+                    SubjectMapping.standard_id == standard_id,
+                    SubjectMapping.is_active == True,
+                )
+                .order_by(SubjectMapping.id.asc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if sm:
+            return sm
+
+    sm = (
+        await db.execute(
+            select(SubjectMapping)
+            .where(
+                SubjectMapping.canonical_subject_id == canon_id,
+                SubjectMapping.is_active == True,
+            )
+            .order_by(SubjectMapping.id.asc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if sm:
+        return sm
+
+    return (
+        await db.execute(
+            select(SubjectMapping)
+            .where(SubjectMapping.canonical_subject_id == canon_id)
+            .order_by(SubjectMapping.id.asc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def _verified_legacy_subject(db: AsyncSession, subject_id: Optional[int]) -> Optional[Subject]:
+    """Return legacy Subject ORM row only if it exists in the subjects table."""
+    if not subject_id:
+        return None
+    return (await db.execute(select(Subject).where(Subject.id == subject_id))).scalar_one_or_none()
+
+
 async def resolve_subject_lineage(
     db: AsyncSession,
     subject_id: Optional[int],
     canonical_subject_id: Optional[int],
     subject_mapping_id: Optional[int],
+    standard_id: Optional[int] = None,
+    board_id: Optional[int] = None,
 ) -> Tuple[Optional[int], Optional[int], Optional[int]]:
-    """Auto-link canonical_subject_id and subject_mapping_id from whichever subject identifier was supplied."""
-    resolved_subj_id = subject_id
-    resolved_canon_id = canonical_subject_id
-    resolved_sm_id = subject_mapping_id
+    """
+    Auto-link subject_id, canonical_subject_id, and subject_mapping_id safely.
+    Never returns an unverified subject_id that is absent from `subjects` (prevents FK 500s when
+    callers supply a CanonicalSubject.id from consolidated `/api/v1/subjects/` in `subject_id`).
+    """
+    resolved_subj_id: Optional[int] = None
+    resolved_canon_id: Optional[int] = canonical_subject_id
+    resolved_sm_id: Optional[int] = subject_mapping_id
 
-    if resolved_subj_id and (resolved_canon_id is None or resolved_sm_id is None):
-        subj = (await db.execute(select(Subject).where(Subject.id == resolved_subj_id))).scalar_one_or_none()
-        if subj and resolved_canon_id is None:
-            resolved_canon_id = getattr(subj, "canonical_subject_id", None)
+    if resolved_sm_id is not None:
+        sm_direct = (
+            await db.execute(select(SubjectMapping).where(SubjectMapping.id == resolved_sm_id))
+        ).scalar_one_or_none()
+        if not sm_direct:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Subject mapping ID {resolved_sm_id} not found.",
+            )
+        if resolved_canon_id is None:
+            resolved_canon_id = sm_direct.canonical_subject_id
+        leg = await _verified_legacy_subject(db, sm_direct.legacy_subject_id)
+        if leg:
+            resolved_subj_id = leg.id
+
+    if resolved_canon_id is not None:
+        canon = (
+            await db.execute(select(CanonicalSubject).where(CanonicalSubject.id == resolved_canon_id))
+        ).scalar_one_or_none()
+        if not canon:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Canonical subject ID {resolved_canon_id} not found.",
+            )
         if resolved_sm_id is None:
-            sm = (
-                await db.execute(
-                    select(SubjectMapping).where(SubjectMapping.legacy_subject_id == resolved_subj_id).limit(1)
-                )
-            ).scalar_one_or_none()
+            sm = await _lookup_subject_mapping(db, resolved_canon_id, standard_id=standard_id, board_id=board_id)
             if sm:
                 resolved_sm_id = sm.id
-                if resolved_canon_id is None:
-                    resolved_canon_id = sm.canonical_subject_id
-    elif resolved_canon_id and resolved_sm_id is None:
-        sm = (
-            await db.execute(
-                select(SubjectMapping).where(SubjectMapping.canonical_subject_id == resolved_canon_id).limit(1)
-            )
+                if resolved_subj_id is None:
+                    leg = await _verified_legacy_subject(db, sm.legacy_subject_id)
+                    if leg:
+                        resolved_subj_id = leg.id
+        if resolved_subj_id is None and subject_id:
+            # Accept explicit legacy subject_id only if it exists AND actually matches this canonical subject
+            subj = await _verified_legacy_subject(db, subject_id)
+            if subj and (
+                subj.canonical_subject_id == resolved_canon_id
+                or (
+                    subj.canonical_subject_id is None
+                    and (standard_id is None or subj.standard_id == standard_id)
+                    and subj.name.strip().lower() == canon.name.strip().lower()
+                )
+            ):
+                resolved_subj_id = subj.id
+        return resolved_subj_id, resolved_canon_id, resolved_sm_id
+
+    if subject_id is not None:
+        subj = await _verified_legacy_subject(db, subject_id)
+        if subj:
+            resolved_subj_id = subj.id
+            resolved_canon_id = getattr(subj, "canonical_subject_id", None)
+            if resolved_sm_id is None:
+                sm = (
+                    await db.execute(
+                        select(SubjectMapping)
+                        .where(SubjectMapping.legacy_subject_id == subj.id)
+                        .order_by(SubjectMapping.id.asc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if not sm and resolved_canon_id is not None:
+                    sm = await _lookup_subject_mapping(db, resolved_canon_id, standard_id=standard_id, board_id=board_id)
+                if sm:
+                    resolved_sm_id = sm.id
+                    if resolved_canon_id is None:
+                        resolved_canon_id = sm.canonical_subject_id
+            return resolved_subj_id, resolved_canon_id, resolved_sm_id
+
+        # Consolidated `/api/v1/subjects/` passes canonical_subjects.id as `id` when no legacy row exists.
+        canon = (
+            await db.execute(select(CanonicalSubject).where(CanonicalSubject.id == subject_id))
         ).scalar_one_or_none()
-        if sm:
-            resolved_sm_id = sm.id
-            if resolved_subj_id is None:
-                resolved_subj_id = sm.legacy_subject_id
+        if canon:
+            resolved_canon_id = canon.id
+            if resolved_sm_id is None:
+                sm = await _lookup_subject_mapping(db, canon.id, standard_id=standard_id, board_id=board_id)
+                if sm:
+                    resolved_sm_id = sm.id
+                    leg = await _verified_legacy_subject(db, sm.legacy_subject_id)
+                    if leg:
+                        resolved_subj_id = leg.id
+            return resolved_subj_id, resolved_canon_id, resolved_sm_id
+
+        sm_fallback = (
+            await db.execute(select(SubjectMapping).where(SubjectMapping.id == subject_id))
+        ).scalar_one_or_none()
+        if sm_fallback:
+            resolved_sm_id = sm_fallback.id
+            resolved_canon_id = sm_fallback.canonical_subject_id
+            leg = await _verified_legacy_subject(db, sm_fallback.legacy_subject_id)
+            if leg:
+                resolved_subj_id = leg.id
+            return resolved_subj_id, resolved_canon_id, resolved_sm_id
+
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Selected subject ID {subject_id} was not found.",
+        )
 
     return resolved_subj_id, resolved_canon_id, resolved_sm_id
+
+
+async def validate_library_foreign_keys(
+    db: AsyncSession,
+    institution_id: int,
+    standard_id: Optional[int] = None,
+    division_id: Optional[int] = None,
+    board_id: Optional[int] = None,
+    academic_year_id: Optional[int] = None,
+    scopes: Optional[List[Dict[str, Any]]] = None,
+) -> None:
+    """Validate referenced academic foreign keys cleanly before persisting blobs or DB rows."""
+    if standard_id is not None:
+        std = (
+            await db.execute(
+                select(Standard.id).where(Standard.id == standard_id, Standard.institution_id == institution_id)
+            )
+        ).scalar_one_or_none()
+        if not std:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected standard not found in active institution.",
+            )
+
+    if division_id is not None:
+        div = (
+            await db.execute(
+                select(Division.id)
+                .join(Standard, Division.standard_id == Standard.id)
+                .where(Division.id == division_id, Standard.institution_id == institution_id)
+            )
+        ).scalar_one_or_none()
+        if not div:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected division/batch not found in active institution.",
+            )
+
+    if board_id is not None:
+        brd = (
+            await db.execute(
+                select(Board.id).where(Board.id == board_id, Board.institution_id == institution_id)
+            )
+        ).scalar_one_or_none()
+        if not brd:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected board not found in active institution.",
+            )
+
+    if academic_year_id is not None:
+        ay = (
+            await db.execute(
+                select(AcademicYear.id).where(
+                    AcademicYear.id == academic_year_id,
+                    AcademicYear.institution_id == institution_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not ay:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected academic year not found in active institution.",
+            )
+
+    for sc in scopes or []:
+        sc_std = sc.get("standard_id")
+        if sc_std is not None:
+            ok = (
+                await db.execute(
+                    select(Standard.id).where(Standard.id == sc_std, Standard.institution_id == institution_id)
+                )
+            ).scalar_one_or_none()
+            if not ok:
+                raise HTTPException(status_code=400, detail=f"Invalid scope standard_id {sc_std}.")
+        sc_div = sc.get("division_id")
+        if sc_div is not None:
+            ok = (
+                await db.execute(
+                    select(Division.id)
+                    .join(Standard, Division.standard_id == Standard.id)
+                    .where(Division.id == sc_div, Standard.institution_id == institution_id)
+                )
+            ).scalar_one_or_none()
+            if not ok:
+                raise HTTPException(status_code=400, detail=f"Invalid scope division_id {sc_div}.")
+        sc_brd = sc.get("board_id")
+        if sc_brd is not None:
+            ok = (
+                await db.execute(
+                    select(Board.id).where(Board.id == sc_brd, Board.institution_id == institution_id)
+                )
+            ).scalar_one_or_none()
+            if not ok:
+                raise HTTPException(status_code=400, detail=f"Invalid scope board_id {sc_brd}.")
+        sc_ay = sc.get("academic_year_id")
+        if sc_ay is not None:
+            ok = (
+                await db.execute(
+                    select(AcademicYear.id).where(
+                        AcademicYear.id == sc_ay, AcademicYear.institution_id == institution_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if not ok:
+                raise HTTPException(status_code=400, detail=f"Invalid scope academic_year_id {sc_ay}.")
+        sc_sm = sc.get("subject_mapping_id")
+        if sc_sm is not None:
+            ok = (
+                await db.execute(select(SubjectMapping.id).where(SubjectMapping.id == sc_sm))
+            ).scalar_one_or_none()
+            if not ok:
+                raise HTTPException(status_code=400, detail=f"Invalid scope subject_mapping_id {sc_sm}.")
+
+
+async def build_subject_filter_condition(
+    db: AsyncSession,
+    model: Any,
+    subject_id: Optional[int] = None,
+    canonical_subject_id: Optional[int] = None,
+) -> Any:
+    """Build SQLAlchemy filter expression matching both legacy Subject rows and CanonicalSubject lineage."""
+    if canonical_subject_id is not None:
+        legacy_ids = set(
+            (
+                await db.execute(
+                    select(Subject.id).where(Subject.canonical_subject_id == canonical_subject_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        legacy_ids.update(
+            x
+            for x in (
+                await db.execute(
+                    select(SubjectMapping.legacy_subject_id).where(
+                        SubjectMapping.canonical_subject_id == canonical_subject_id,
+                        SubjectMapping.legacy_subject_id.is_not(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+            if x is not None
+        )
+        clauses = [model.canonical_subject_id == canonical_subject_id]
+        if legacy_ids:
+            clauses.append(model.subject_id.in_(legacy_ids))
+        if subject_id is not None and subject_id != canonical_subject_id:
+            clauses.append(model.subject_id == subject_id)
+        return or_(*clauses)
+
+    if subject_id is not None:
+        subj = await _verified_legacy_subject(db, subject_id)
+        if subj:
+            if subj.canonical_subject_id is not None:
+                return or_(
+                    model.subject_id == subject_id,
+                    model.canonical_subject_id == subj.canonical_subject_id,
+                )
+            return model.subject_id == subject_id
+
+        canon = (
+            await db.execute(select(CanonicalSubject.id).where(CanonicalSubject.id == subject_id))
+        ).scalar_one_or_none()
+        if canon:
+            legacy_ids = set(
+                (
+                    await db.execute(
+                        select(Subject.id).where(Subject.canonical_subject_id == canon)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            clauses = [model.canonical_subject_id == canon, model.subject_id == subject_id]
+            if legacy_ids:
+                clauses.append(model.subject_id.in_(legacy_ids))
+            return or_(*clauses)
+        return model.subject_id == subject_id
+
+    return None
 
 
 async def sync_resource_scopes(
@@ -614,6 +952,7 @@ async def build_student_accessible_materials_query(
     db: AsyncSession,
     student: Student,
     subject_id: Optional[int] = None,
+    canonical_subject_id: Optional[int] = None,
     resource_kind: Optional[str] = None,
     search: Optional[str] = None,
 ):
@@ -678,8 +1017,9 @@ async def build_student_accessible_materials_query(
             or_(direct_cond, scope_subq.exists()),
         )
     )
-    if subject_id:
-        stmt = stmt.where(StudyMaterial.subject_id == subject_id)
+    subj_cond = await build_subject_filter_condition(db, StudyMaterial, subject_id, canonical_subject_id)
+    if subj_cond is not None:
+        stmt = stmt.where(subj_cond)
     if resource_kind and resource_kind != "all":
         stmt = stmt.where(StudyMaterial.resource_kind == resource_kind.strip().lower())
     if search and search.strip():

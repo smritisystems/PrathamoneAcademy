@@ -12,7 +12,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-25
-#  * @updated     2026-11-29
+#  * @updated     2026-11-30
 #  *
 #  * @description Standalone Windows backend entrypoint compiled with Nuitka.
 #  */
@@ -122,8 +122,42 @@ def _resolve_data_root(app_root: Path) -> Path:
         return Path(tempfile.gettempdir()) / "PrathamOneEduOS"
 
 
+def _resolve_logs_dir(app_root: Path, data_root: Path, create_app_logs: bool = False) -> Path:
+    """Resolve logs/ preferring writable <app>/logs with UAC fallback to %LOCALAPPDATA%/PrathamOneEduOS/logs."""
+    env_logs = os.getenv("PRATHAM_LOGS_DIR", "").strip()
+    if env_logs:
+        cand = Path(env_logs)
+        if _is_dir_writable(cand):
+            return cand
+
+    app_logs = app_root / "logs"
+    if app_logs.is_dir() and _is_dir_writable(app_logs):
+        return app_logs
+    if create_app_logs and _is_dir_writable(app_logs):
+        return app_logs
+
+    local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+    default_local_root = (Path(local_app_data) / "PrathamOneEduOS") if local_app_data else None
+    try:
+        dr_resolved = data_root.resolve()
+        ar_resolved = app_root.resolve()
+        is_default_roots = (dr_resolved == ar_resolved) or (
+            default_local_root is not None and dr_resolved == default_local_root.resolve()
+        )
+    except Exception:
+        is_default_roots = True
+
+    if is_default_roots and default_local_root is not None:
+        fallback = default_local_root / "logs"
+        if _is_dir_writable(fallback):
+            return fallback
+
+    return data_root / "logs"
+
+
 BACKEND_DIR, APP_ROOT = _resolve_dirs()
 DATA_ROOT = _resolve_data_root(APP_ROOT)
+LOGS_DIR = _resolve_logs_dir(APP_ROOT, DATA_ROOT, create_app_logs=False)
 os.environ.setdefault("PRATHAM_APP_ROOT", str(APP_ROOT))
 os.environ.setdefault("PRATHAM_DATA_ROOT", str(DATA_ROOT))
 os.environ.setdefault("HOUSEKEEPING_BACKUPS_DIR", str(DATA_ROOT / "backups"))
@@ -153,6 +187,119 @@ _STDIO_FALLBACK_LOCK = None
 LOG_MAX_BYTES = 5 * 1024 * 1024
 LOG_BACKUP_COUNT = 5
 
+_SECRET_URL_RE = re.compile(r"(?i)(postgres(?:ql)?(?:\+\w+)?://[^:\s/]+:)([^@\s]+)(@)")
+_BEARER_RE = re.compile(r"\bBearer\s+[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE)
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?")
+_SECRET_KV_RE = re.compile(
+    r"""(?i)(["']?(?:secret[_-]?key|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|token|desktop[_-]?token|pratham_desktop_token|credential|recovery[_-]?secret|signing[_-]?key)["']?\s*[:=]\s*["']?)([^\s"',;}\]]+)"""
+)
+
+
+def _scrub_secrets(text: Optional[str]) -> str:
+    """Redact credentials, tokens, private keys, and passwords from log/audit strings."""
+    if not text:
+        return ""
+    clean = str(text)
+    clean = _SECRET_URL_RE.sub(r"\1[REDACTED]\3", clean)
+    clean = _BEARER_RE.sub("Bearer [REDACTED]", clean)
+    clean = _JWT_RE.sub("[REDACTED_JWT]", clean)
+    clean = _SECRET_KV_RE.sub(r"\1[REDACTED]", clean)
+    return clean
+
+
+def _scrub_nested(value: Any) -> Any:
+    """Recursively redact secrets across dict/list payloads for integrity JSONL logs."""
+    if isinstance(value, str):
+        return _scrub_secrets(value)
+    if isinstance(value, dict):
+        redacted: dict[Any, Any] = {}
+        for k, v in value.items():
+            kl = str(k).lower()
+            if any(s in kl for s in ("secret", "password", "passwd", "token", "api_key", "private_key", "credential")):
+                redacted[k] = "[REDACTED]" if v else v
+            else:
+                redacted[k] = _scrub_nested(v)
+        return redacted
+    if isinstance(value, list):
+        return [_scrub_nested(v) for v in value]
+    return value
+
+
+class _SecretScrubFilter(logging.Filter):
+    """Logging filter scrubbing secrets/credentials from log records before disk write."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            rendered = record.getMessage()
+            scrubbed = _scrub_secrets(rendered)
+            if scrubbed != rendered:
+                record.msg = scrubbed
+                record.args = ()
+        except Exception:
+            pass
+        return True
+
+
+def _rotate_file_if_oversized(path: Path, max_bytes: int = LOG_MAX_BYTES, backup_count: int = LOG_BACKUP_COUNT) -> None:
+    """Windows-safe file size rotation (5 MB x 5) for JSONL and external daemon logs."""
+    try:
+        if not path.is_file() or path.stat().st_size < max_bytes:
+            return
+        for idx in range(backup_count, 0, -1):
+            src = path if idx == 1 else Path(f"{path}.{idx - 1}")
+            dst = Path(f"{path}.{idx}")
+            if not src.exists():
+                continue
+            try:
+                if dst.exists():
+                    dst.unlink(missing_ok=True)
+                src.replace(dst)
+            except PermissionError:
+                shutil.copy2(src, dst)
+                with open(src, "r+b") as fp:
+                    fp.truncate(0)
+    except Exception:
+        pass
+
+
+def _append_datastore_log(logs_dir: Path, message: str) -> None:
+    """Append scrubbed, rotating Data Vault (PostgreSQL) lifecycle message to logs/datastore.log."""
+    try:
+        ds_log = logs_dir / "datastore.log"
+        ds_log.parent.mkdir(parents=True, exist_ok=True)
+        _rotate_file_if_oversized(ds_log)
+        ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S,%f")[:-3]
+        with open(ds_log, "a", encoding="utf-8") as fp:
+            fp.write(f"{ts} [DATASTORE] {_scrub_secrets(message)}\n")
+    except Exception:
+        pass
+
+
+def _append_integrity_audit_event(logs_dir: Path, event: dict) -> Path:
+    """Append a scrubbed structured JSONL integrity record to logs/integrity_audit.jsonl."""
+    audit_path = logs_dir / "integrity_audit.jsonl"
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
+    _rotate_file_if_oversized(audit_path)
+    scrubbed_event = _scrub_nested(dict(event))
+    record = {
+        "timestamp": scrubbed_event.get("timestamp") or datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "actor": scrubbed_event.get("actor", "system"),
+        "operation": scrubbed_event.get("operation", "unknown"),
+        "app_version": scrubbed_event.get("app_version"),
+        "build_number": scrubbed_event.get("build_number"),
+        "logs_dir": str(logs_dir),
+        "schema_before": scrubbed_event.get("schema_before", []),
+        "schema_after": scrubbed_event.get("schema_after", []),
+        "pending_migrations": scrubbed_event.get("pending_migrations", []),
+        "backup_path": scrubbed_event.get("backup_path"),
+        "recommendation": scrubbed_event.get("recommendation"),
+        "outcome": scrubbed_event.get("outcome", "unknown"),
+        "reason": scrubbed_event.get("reason", ""),
+    }
+    with open(audit_path, "a", encoding="utf-8") as fp:
+        fp.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return audit_path
+
 
 def _is_compiled_runtime() -> bool:
     exe_name = Path(sys.executable).name.lower()
@@ -174,14 +321,21 @@ class _WindowsSafeRotatingFileHandler(RotatingFileHandler):
                     fp.truncate(0)
 
 
-def _clean_stray_root_logs(app_root: Path, data_root: Path) -> None:
-    """Remove stale 0-byte log files outside <dataRoot>/logs when centralized log directory is active."""
-    active_logs_dir = (data_root / "logs").resolve()
+def _clean_stray_root_logs(app_root: Path, data_root: Path, logs_dir: Optional[Path] = None) -> None:
+    """Remove stale 0-byte log files outside active logs/ when centralized log directory is active."""
+    active_logs_dir = (logs_dir or (data_root / "logs")).resolve()
     candidate_dirs = {app_root.resolve(), data_root.resolve(), (data_root / "data").resolve()}
     for d in candidate_dirs:
         if d == active_logs_dir or not d.is_dir():
             continue
-        for fname in ("backend_server.log", "launcher.log", "frontend_errors.log"):
+        for fname in (
+            "core_service.log",
+            "datastore.log",
+            "integrity_audit.jsonl",
+            "backend_server.log",
+            "launcher.log",
+            "frontend_errors.log",
+        ):
             fpath = d / fname
             try:
                 if fpath.is_file() and fpath.stat().st_size == 0:
@@ -230,6 +384,7 @@ def _get_rotating_handler(log_path: Path) -> _WindowsSafeRotatingFileHandler:
         handler.setFormatter(
             logging.Formatter("%(asctime)s [%(levelname)s] [%(name)s] %(message)s")
         )
+        handler.addFilter(_SecretScrubFilter())
         handler.setLevel(logging.INFO)
         _ROTATING_LOG_HANDLER = handler
     return _ROTATING_LOG_HANDLER
@@ -830,7 +985,7 @@ def _start_embedded_postgres(
     effective_root = data_root or root_dir
     pgsql_dir = _resolve_datastore_dir(root_dir)
     data_dir = effective_root / "data"
-    logs_dir = effective_root / "logs"
+    logs_dir = _resolve_logs_dir(root_dir, effective_root)
     pg_ctl = pgsql_dir / "bin" / "pg_ctl.exe"
     postgres_exe = pgsql_dir / "bin" / "postgres.exe"
     pg_isready = pgsql_dir / "bin" / "pg_isready.exe"
@@ -843,6 +998,7 @@ def _start_embedded_postgres(
     _clean_stale_pid_file(data_dir)
     if not (data_dir / "PG_VERSION").exists() and (pg_ctl.exists() or initdb.exists()):
         data_dir.mkdir(parents=True, exist_ok=True)
+        _append_datastore_log(logs_dir, f"Initializing PostgreSQL cluster at {data_dir}")
         if pg_ctl.exists():
             # pg_ctl drops elevated Windows Admin tokens automatically before invoking initdb/postgres.
             subprocess.run(
@@ -887,11 +1043,13 @@ def _start_embedded_postgres(
     if not _is_port_in_use(pg_port):
         data_dir.mkdir(parents=True, exist_ok=True)
         logs_dir.mkdir(parents=True, exist_ok=True)
-        pg_log_path = logs_dir / "pg_server.log"
+        ds_log_path = logs_dir / "datastore.log"
+        _rotate_file_if_oversized(ds_log_path)
+        _append_datastore_log(logs_dir, f"Starting PrathamOne Data Vault on 127.0.0.1:{pg_port}")
         if pg_ctl.exists():
             # Use pg_ctl start -w with DEVNULL stdio so postgres.exe never keeps PIPE handles open on Windows.
             start_res = subprocess.run(
-                [str(pg_ctl), "start", "-w", "-t", "90", "-D", str(data_dir), "-o", f"-p {pg_port}", "-l", str(pg_log_path)],
+                [str(pg_ctl), "start", "-w", "-t", "90", "-D", str(data_dir), "-o", f"-p {pg_port}", "-l", str(ds_log_path)],
                 cwd=str(pg_ctl.parent),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
@@ -899,11 +1057,12 @@ def _start_embedded_postgres(
                 creationflags=flags,
             )
             if start_res.returncode != 0:
-                detail = pg_log_path.read_text(encoding="utf-8", errors="ignore")[-800:].strip() if pg_log_path.is_file() else ""
+                detail = ds_log_path.read_text(encoding="utf-8", errors="ignore")[-800:].strip() if ds_log_path.is_file() else ""
+                _append_datastore_log(logs_dir, f"pg_ctl start failed (exit {start_res.returncode}): {detail}")
                 raise RuntimeError(f"Embedded PostgreSQL pg_ctl start failed (exit {start_res.returncode}): {detail}")
             pg_proc = _PgCtlProcessHandle(data_dir, pg_ctl)
         else:
-            pg_log = open(str(data_dir / "pg_server.log"), "a", encoding="utf-8")
+            pg_log = open(str(ds_log_path), "a", encoding="utf-8")
             pg_proc = subprocess.Popen(
                 [str(postgres_exe), "-D", str(data_dir), "-p", str(pg_port)],
                 stdout=pg_log,
@@ -947,10 +1106,12 @@ def _start_embedded_postgres(
 
 def _stop_postgres_graceful(root_dir: Path, pg_proc: Optional[Any], data_root: Optional[Path] = None):
     effective_root = data_root or root_dir
+    logs_dir = _resolve_logs_dir(root_dir, effective_root)
     pg_ctl = _resolve_datastore_dir(root_dir) / "bin" / "pg_ctl.exe"
     data_dir = effective_root / "data"
     flags = 0x08000000 if sys.platform == "win32" else 0
     if pg_proc and pg_proc.poll() is None and pg_ctl.exists() and data_dir.exists():
+        _append_datastore_log(logs_dir, f"Stopping PrathamOne Data Vault gracefully (data_dir={data_dir})")
         try:
             subprocess.run(
                 [str(pg_ctl), "stop", "-w", "-t", "20", "-D", str(data_dir), "-m", "fast"],
@@ -960,7 +1121,9 @@ def _stop_postgres_graceful(root_dir: Path, pg_proc: Optional[Any], data_root: O
                 creationflags=flags,
                 timeout=25,
             )
-        except Exception:
+            _append_datastore_log(logs_dir, "PrathamOne Data Vault stopped cleanly.")
+        except Exception as exc:
+            _append_datastore_log(logs_dir, f"Graceful pg_ctl stop fell back to terminate: {exc}")
             try:
                 pg_proc.terminate()
             except Exception:
@@ -1352,27 +1515,34 @@ def _resolve_app_version_metadata() -> tuple[str, str]:
             os.environ.pop("SECRET_KEY", None)
 
 
-def _append_upgrade_audit_event(data_root: Path, event: dict) -> Path:
-    """Append a structured, secret-free upgrade/migration audit record to <data_root>/logs/upgrade_audit.jsonl."""
+def _append_upgrade_audit_event(data_root: Path, event: dict, logs_dir: Optional[Path] = None) -> Path:
+    """Append structured, secret-scrubbed audit records to upgrade_audit.jsonl and integrity_audit.jsonl."""
     audit_path = data_root / "logs" / "upgrade_audit.jsonl"
     audit_path.parent.mkdir(parents=True, exist_ok=True)
+    _rotate_file_if_oversized(audit_path)
+    scrubbed_event = _scrub_nested(dict(event))
     record = {
         "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "actor": event.get("actor", "system"),
-        "operation": event.get("operation", "unknown"),
-        "app_version": event.get("app_version"),
-        "build_number": event.get("build_number"),
+        "actor": scrubbed_event.get("actor", "system"),
+        "operation": scrubbed_event.get("operation", "unknown"),
+        "app_version": scrubbed_event.get("app_version"),
+        "build_number": scrubbed_event.get("build_number"),
         "data_root": str(data_root),
-        "schema_before": event.get("schema_before", []),
-        "schema_after": event.get("schema_after", []),
-        "pending_migrations": event.get("pending_migrations", []),
-        "backup_path": event.get("backup_path"),
-        "recommendation": event.get("recommendation"),
-        "outcome": event.get("outcome", "unknown"),
-        "reason": event.get("reason", ""),
+        "schema_before": scrubbed_event.get("schema_before", []),
+        "schema_after": scrubbed_event.get("schema_after", []),
+        "pending_migrations": scrubbed_event.get("pending_migrations", []),
+        "backup_path": scrubbed_event.get("backup_path"),
+        "recommendation": scrubbed_event.get("recommendation"),
+        "outcome": scrubbed_event.get("outcome", "unknown"),
+        "reason": scrubbed_event.get("reason", ""),
     }
     with open(audit_path, "a", encoding="utf-8") as fp:
         fp.write(json.dumps(record, ensure_ascii=False) + "\n")
+    target_logs_dir = logs_dir or _resolve_logs_dir(APP_ROOT, data_root)
+    if target_logs_dir.resolve() != audit_path.parent.resolve():
+        _append_integrity_audit_event(target_logs_dir, record)
+    else:
+        _append_integrity_audit_event(audit_path.parent, record)
     return audit_path
 
 
@@ -2030,8 +2200,10 @@ def main():
 
     if args.repair:
         _verify_pyd_integrity()
-        backend_log_path = DATA_ROOT / "logs" / "backend_server.log"
-        _configure_rotating_logging(backend_log_path)
+        active_logs_dir = _resolve_logs_dir(APP_ROOT, DATA_ROOT, create_app_logs=True)
+        os.environ["PRATHAM_LOGS_DIR"] = str(active_logs_dir)
+        core_log_path = active_logs_dir / "core_service.log"
+        _configure_rotating_logging(core_log_path)
         json_out = Path(args.json_out) if args.json_out.strip() else None
         code, result = run_repair(
             APP_ROOT,
@@ -2046,8 +2218,10 @@ def main():
 
     if args.migrate_only:
         _verify_pyd_integrity()
-        backend_log_path = DATA_ROOT / "logs" / "backend_server.log"
-        _configure_rotating_logging(backend_log_path)
+        active_logs_dir = _resolve_logs_dir(APP_ROOT, DATA_ROOT, create_app_logs=True)
+        os.environ["PRATHAM_LOGS_DIR"] = str(active_logs_dir)
+        core_log_path = active_logs_dir / "core_service.log"
+        _configure_rotating_logging(core_log_path)
         code, result = run_migrate_only(
             APP_ROOT,
             BACKEND_DIR,
@@ -2065,8 +2239,10 @@ def main():
 
     if args.backup_now:
         _verify_pyd_integrity()
-        backend_log_path = DATA_ROOT / "logs" / "backend_server.log"
-        _configure_rotating_logging(backend_log_path)
+        active_logs_dir = _resolve_logs_dir(APP_ROOT, DATA_ROOT, create_app_logs=True)
+        os.environ["PRATHAM_LOGS_DIR"] = str(active_logs_dir)
+        core_log_path = active_logs_dir / "core_service.log"
+        _configure_rotating_logging(core_log_path)
         code, result = run_cli_backup(APP_ROOT, BACKEND_DIR, DATA_ROOT, prune=args.prune)
         if args.json_out.strip():
             out_path = Path(args.json_out.strip())
@@ -2075,12 +2251,33 @@ def main():
         print(json.dumps(result, indent=2, ensure_ascii=False))
         sys.exit(code)
 
-    backend_log_path = DATA_ROOT / "logs" / "backend_server.log"
-    _clean_stray_root_logs(APP_ROOT, DATA_ROOT)
-    _ensure_stdio_streams(backend_log_path)
-    _configure_rotating_logging(backend_log_path)
-    logging.getLogger("app").info("Starting PrathamOne EduOS standalone backend (data_root=%s)", DATA_ROOT)
+    active_logs_dir = _resolve_logs_dir(APP_ROOT, DATA_ROOT, create_app_logs=True)
+    os.environ["PRATHAM_LOGS_DIR"] = str(active_logs_dir)
+    core_log_path = active_logs_dir / "core_service.log"
+    _clean_stray_root_logs(APP_ROOT, DATA_ROOT, active_logs_dir)
+    _ensure_stdio_streams(core_log_path)
+    _configure_rotating_logging(core_log_path)
+    logging.getLogger("app").info(
+        "Starting PrathamOne EduOS standalone backend (data_root=%s, logs_dir=%s)",
+        DATA_ROOT,
+        active_logs_dir,
+    )
     _verify_pyd_integrity()
+    app_ver, build_num = _resolve_app_version_metadata()
+    try:
+        _append_integrity_audit_event(
+            active_logs_dir,
+            {
+                "actor": "core_service",
+                "operation": "server_startup",
+                "app_version": app_ver,
+                "build_number": build_num,
+                "outcome": "starting",
+                "reason": "Core service initialized with verified runtime manifest.",
+            },
+        )
+    except Exception:
+        pass
 
     pg_proc: Optional[subprocess.Popen] = None
     pg_port = int(os.getenv("POSTGRES_PORT", "5432"))
@@ -2146,7 +2343,7 @@ def main():
         "port": port,
         "log_level": "info",
         "use_colors": False,
-        "log_config": _build_uvicorn_log_config(backend_log_path),
+        "log_config": _build_uvicorn_log_config(core_log_path),
     }
     if cert_file and key_file:
         uvicorn_kwargs["ssl_certfile"] = str(cert_file)

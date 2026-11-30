@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-04
-#  * @updated     2026-11-29
+#  * @updated     2026-11-30
 #  *
 #  * @description API endpoints dedicated to authenticated student dashboard views, digital homework, attendance calendar, and report cards.
 #  */
@@ -37,7 +37,7 @@ from app.models.enrollment import StudentEnrollment
 from app.models.standard import Standard
 from app.models.division import Division
 from app.models.board import Board
-from app.models.subject import Subject
+from app.models.subject import CanonicalSubject, Subject
 from app.models.academic_year import AcademicYear
 from app.models.attendance import Attendance
 from app.models.exam import Examination, ExamMark
@@ -958,6 +958,7 @@ async def get_student_fees(
 async def get_student_study_materials(
     student_id: Optional[int] = Query(None),
     subject_id: Optional[int] = Query(None),
+    canonical_subject_id: Optional[int] = Query(None),
     resource_kind: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
@@ -971,17 +972,26 @@ async def get_student_study_materials(
         db,
         student,
         subject_id=subject_id,
+        canonical_subject_id=canonical_subject_id,
         resource_kind=resource_kind,
         search=search,
     )
     items = (await db.execute(stmt)).scalars().all()
 
     subj_ids = {m.subject_id for m in items if m.subject_id}
+    canon_ids = {m.canonical_subject_id for m in items if m.canonical_subject_id}
     std_ids = {m.standard_id for m in items if m.standard_id}
     mat_ids = [m.id for m in items]
     subj_map = (
         {s.id: s.name for s in (await db.execute(select(Subject).where(Subject.id.in_(subj_ids)))).scalars().all()}
         if subj_ids else {}
+    )
+    canon_map = (
+        {
+            c.id: c.name
+            for c in (await db.execute(select(CanonicalSubject).where(CanonicalSubject.id.in_(canon_ids)))).scalars().all()
+        }
+        if canon_ids else {}
     )
     std_map = (
         {s.id: s.name for s in (await db.execute(select(Standard).where(Standard.id.in_(std_ids)))).scalars().all()}
@@ -1024,7 +1034,8 @@ async def get_student_study_materials(
             "exam_track": sm.exam_track,
             "allow_download": sm.allow_download,
             "subject_id": sm.subject_id,
-            "subject_name": subj_map.get(sm.subject_id) or "General",
+            "canonical_subject_id": sm.canonical_subject_id,
+            "subject_name": subj_map.get(sm.subject_id) or canon_map.get(sm.canonical_subject_id) or "General",
             "standard_name": std_map.get(sm.standard_id) or "All Standards",
             "progress": (
                 {

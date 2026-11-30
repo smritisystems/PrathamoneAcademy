@@ -1,0 +1,4 @@
+academic_year,standard_name,board_code,fee_category,frequency,amount,due_date,is_active,description
+2026-27,Standard 8,CBSE,Tuition Fee,monthly,3500,2026-06-10,true,Monthly classroom coaching tuition fee
+2026-27,Standard 8,CBSE,Study Material & Test Series,one_time,2500,2026-06-15,true,Printed modules and periodic assessment fee
+2026-27,Standard 10,MSBSHSE,Annual Coaching Package,installment,24000,2026-07-01,true,Full-year board preparation package

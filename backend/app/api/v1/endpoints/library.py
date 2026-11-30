@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-29
-#  * @updated     2026-11-29
+#  * @updated     2026-11-30
 #  *
 #  * @description Unified Digital Library REST API (upload, deduplicated PRATHAM_DATA_ROOT storage, HTTP 206 streaming, PyMuPDF thumbnails & watermarking, curated collections, multi-scopes, progress, bookmarks, annotations, cohort analytics, and Homework/EduBoard bridges).
 #  */
@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -59,6 +60,7 @@ from app.models.user import User
 from app.services.homework_service import HomeworkService
 from app.services.library_service import (
     build_student_accessible_materials_query,
+    build_subject_filter_condition,
     cleanup_orphan_blob_if_unused,
     file_chunk_iterator,
     get_library_policies,
@@ -70,6 +72,7 @@ from app.services.library_service import (
     save_uploaded_binary,
     sync_resource_scopes,
     update_library_policies,
+    validate_library_foreign_keys,
     validate_teacher_library_scope,
     _safe_resolve_under_root,
 )
@@ -403,7 +406,12 @@ async def list_library_items(
         if not student:
             return {"items": [], "total": 0, "skip": skip, "limit": limit}
         base_stmt = await build_student_accessible_materials_query(
-            db, student, subject_id=subject_id, resource_kind=resource_kind, search=search
+            db,
+            student,
+            subject_id=subject_id,
+            canonical_subject_id=canonical_subject_id,
+            resource_kind=resource_kind,
+            search=search,
         )
     else:
         base_stmt = select(StudyMaterial).where(StudyMaterial.institution_id == institution_id)
@@ -421,10 +429,9 @@ async def list_library_items(
                 LibraryResourceScope.division_id == division_id,
             )
             base_stmt = base_stmt.where(or_(StudyMaterial.division_id == division_id, scope_div.exists()))
-        if subject_id:
-            base_stmt = base_stmt.where(StudyMaterial.subject_id == subject_id)
-        if canonical_subject_id:
-            base_stmt = base_stmt.where(StudyMaterial.canonical_subject_id == canonical_subject_id)
+        subj_cond = await build_subject_filter_condition(db, StudyMaterial, subject_id, canonical_subject_id)
+        if subj_cond is not None:
+            base_stmt = base_stmt.where(subj_cond)
         if resource_kind and resource_kind.lower() != "all":
             base_stmt = base_stmt.where(StudyMaterial.resource_kind == resource_kind.strip().lower())
         if exam_track:
@@ -510,20 +517,36 @@ async def upload_library_item(
         except Exception:
             raise HTTPException(status_code=400, detail="Invalid scopes_json payload.")
 
+    await validate_library_foreign_keys(
+        db,
+        institution_id,
+        standard_id=standard_id,
+        division_id=division_id,
+        board_id=board_id,
+        academic_year_id=academic_year_id,
+        scopes=parsed_scopes,
+    )
+    subj_id, canon_id, sm_id = await resolve_subject_lineage(
+        db,
+        subject_id,
+        canonical_subject_id,
+        None,
+        standard_id=standard_id,
+        board_id=board_id,
+    )
     await validate_teacher_library_scope(
         db,
         current_user,
         institution_id,
         standard_id=standard_id,
         division_id=division_id,
-        subject_id=subject_id,
+        subject_id=subj_id,
         extra_scopes=parsed_scopes,
     )
 
     policies = await get_library_policies(db, institution_id)
     meta = await save_uploaded_binary(file, max_upload_mb=int(policies.get("max_upload_mb", 50)))
 
-    subj_id, canon_id, sm_id = await resolve_subject_lineage(db, subject_id, canonical_subject_id, None)
     ext = f".{meta['original_filename'].rsplit('.', 1)[-1].lower()}" if "." in meta["original_filename"] else ""
     norm_kind = infer_resource_kind(meta["mime_type"], ext, resource_kind, file_type)
 
@@ -562,14 +585,27 @@ async def upload_library_item(
         data_environment="TRAINING" if is_demo_flag else "PRODUCTION",
         search_text=meta["search_text"],
     )
-    db.add(material)
-    await db.flush()
-    material.file_url = f"/api/v1/library/items/{material.id}/stream"
+    try:
+        db.add(material)
+        await db.flush()
+        material.file_url = f"/api/v1/library/items/{material.id}/stream"
 
-    if parsed_scopes:
-        await sync_resource_scopes(db, institution_id, material.id, parsed_scopes)
+        if parsed_scopes:
+            await sync_resource_scopes(db, institution_id, material.id, parsed_scopes)
 
-    await db.commit()
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        await cleanup_orphan_blob_if_unused(
+            db,
+            meta.get("sha256_checksum"),
+            meta.get("storage_path"),
+            meta.get("thumbnail_path"),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to save study material due to an invalid academic reference or duplicate constraint.",
+        )
     await db.refresh(material)
     loaded = (
         await db.execute(
@@ -600,17 +636,31 @@ async def create_library_link_item(
 ):
     """Create a Digital Library entry referencing an external URL or linked media."""
     scopes_dicts = [sc.model_dump() for sc in payload.scopes] if payload.scopes else []
+    await validate_library_foreign_keys(
+        db,
+        institution_id,
+        standard_id=payload.standard_id,
+        division_id=payload.division_id,
+        board_id=payload.board_id,
+        academic_year_id=payload.academic_year_id,
+        scopes=scopes_dicts,
+    )
+    subj_id, canon_id, sm_id = await resolve_subject_lineage(
+        db,
+        payload.subject_id,
+        payload.canonical_subject_id,
+        None,
+        standard_id=payload.standard_id,
+        board_id=payload.board_id,
+    )
     await validate_teacher_library_scope(
         db,
         current_user,
         institution_id,
         standard_id=payload.standard_id,
         division_id=payload.division_id,
-        subject_id=payload.subject_id,
+        subject_id=subj_id,
         extra_scopes=scopes_dicts,
-    )
-    subj_id, canon_id, sm_id = await resolve_subject_lineage(
-        db, payload.subject_id, payload.canonical_subject_id, None
     )
     resolved_ay = payload.academic_year_id or await resolve_institution_academic_year_id(db, institution_id)
     is_demo_flag = data_env == "TRAINING"
@@ -640,11 +690,18 @@ async def create_library_link_item(
         is_demo=is_demo_flag,
         data_environment="TRAINING" if is_demo_flag else "PRODUCTION",
     )
-    db.add(material)
-    await db.flush()
-    if scopes_dicts:
-        await sync_resource_scopes(db, institution_id, material.id, scopes_dicts)
-    await db.commit()
+    try:
+        db.add(material)
+        await db.flush()
+        if scopes_dicts:
+            await sync_resource_scopes(db, institution_id, material.id, scopes_dicts)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to save study material due to an invalid academic reference or duplicate constraint.",
+        )
 
     loaded = (
         await db.execute(
@@ -749,14 +806,14 @@ async def update_library_item(
     """Update metadata, status, or batch scope mappings on a Digital Library item."""
     sm = await _ensure_item_accessible(db, item_id, current_user, institution_id, data_env)
     scopes_dicts = [sc.model_dump() for sc in payload.scopes] if payload.scopes is not None else None
-    await validate_teacher_library_scope(
+    await validate_library_foreign_keys(
         db,
-        current_user,
         institution_id,
-        standard_id=payload.standard_id or sm.standard_id,
-        division_id=payload.division_id if payload.division_id is not None else sm.division_id,
-        subject_id=payload.subject_id or sm.subject_id,
-        extra_scopes=scopes_dicts,
+        standard_id=payload.standard_id,
+        division_id=payload.division_id,
+        board_id=payload.board_id,
+        academic_year_id=payload.academic_year_id,
+        scopes=scopes_dicts,
     )
 
     if payload.standard_id is not None:
@@ -770,13 +827,25 @@ async def update_library_item(
     if payload.subject_id is not None or payload.canonical_subject_id is not None:
         subj_id, canon_id, sm_id = await resolve_subject_lineage(
             db,
-            payload.subject_id if payload.subject_id is not None else sm.subject_id,
-            payload.canonical_subject_id if payload.canonical_subject_id is not None else sm.canonical_subject_id,
+            payload.subject_id,
+            payload.canonical_subject_id,
             None,
+            standard_id=sm.standard_id,
+            board_id=sm.board_id,
         )
         sm.subject_id = subj_id
         sm.canonical_subject_id = canon_id
         sm.subject_mapping_id = sm_id
+
+    await validate_teacher_library_scope(
+        db,
+        current_user,
+        institution_id,
+        standard_id=sm.standard_id,
+        division_id=sm.division_id,
+        subject_id=sm.subject_id,
+        extra_scopes=scopes_dicts,
+    )
     if payload.title is not None:
         sm.title = payload.title.strip()
     if payload.description is not None:
@@ -833,6 +902,7 @@ async def update_item_scopes(
     """Rule 011 multi-batch scope synchronization without duplicating files."""
     sm = await _ensure_item_accessible(db, item_id, current_user, institution_id, data_env)
     scopes_dicts = [sc.model_dump() for sc in scopes]
+    await validate_library_foreign_keys(db, institution_id, scopes=scopes_dicts)
     await validate_teacher_library_scope(db, current_user, institution_id, extra_scopes=scopes_dicts)
     await sync_resource_scopes(db, institution_id, sm.id, scopes_dicts)
     await db.commit()
@@ -1210,8 +1280,9 @@ async def list_collections(
         stmt = stmt.where(LibraryCollection.is_published == True)
     if standard_id:
         stmt = stmt.where(LibraryCollection.standard_id == standard_id)
-    if subject_id:
-        stmt = stmt.where(LibraryCollection.subject_id == subject_id)
+    subj_cond = await build_subject_filter_condition(db, LibraryCollection, subject_id, None)
+    if subj_cond is not None:
+        stmt = stmt.where(subj_cond)
     if collection_type:
         stmt = stmt.where(LibraryCollection.collection_type == collection_type)
     stmt = stmt.order_by(LibraryCollection.sort_order.asc(), desc(LibraryCollection.created_at))
@@ -1260,13 +1331,27 @@ async def create_collection(
     institution_id: int = Depends(enforce_institution_access),
     data_env: str = Depends(get_data_environment),
 ):
+    await validate_library_foreign_keys(
+        db,
+        institution_id,
+        standard_id=payload.standard_id,
+        division_id=payload.division_id,
+        academic_year_id=payload.academic_year_id,
+    )
+    subj_id, canon_id, _sm_id = await resolve_subject_lineage(
+        db,
+        payload.subject_id,
+        payload.canonical_subject_id,
+        None,
+        standard_id=payload.standard_id,
+    )
     await validate_teacher_library_scope(
         db,
         current_user,
         institution_id,
         standard_id=payload.standard_id,
         division_id=payload.division_id,
-        subject_id=payload.subject_id,
+        subject_id=subj_id,
     )
     resolved_ay = payload.academic_year_id or await resolve_institution_academic_year_id(db, institution_id)
     is_demo_flag = data_env == "TRAINING"
@@ -1276,8 +1361,8 @@ async def create_collection(
         academic_year_id=resolved_ay,
         standard_id=payload.standard_id,
         division_id=payload.division_id,
-        subject_id=payload.subject_id,
-        canonical_subject_id=payload.canonical_subject_id,
+        subject_id=subj_id,
+        canonical_subject_id=canon_id,
         title=payload.title.strip(),
         description=payload.description.strip() if payload.description else None,
         collection_type=payload.collection_type.strip().lower(),
@@ -1287,8 +1372,15 @@ async def create_collection(
         is_demo=is_demo_flag,
         data_environment="TRAINING" if is_demo_flag else "PRODUCTION",
     )
-    db.add(col)
-    await db.commit()
+    try:
+        db.add(col)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unable to create library collection due to an invalid academic reference.",
+        )
     await db.refresh(col)
     return {"success": True, "id": col.id, "title": col.title}
 
@@ -1513,9 +1605,39 @@ async def assign_library_item_as_homework(
 ):
     """1-click Teacher bridge spawning a 'reading_assignment' HomeworkAssignment linked to this Digital Library item."""
     sm = await _ensure_item_accessible(db, item_id, current_user, institution_id, data_env)
-    subj_id = payload.subject_id or sm.subject_id
+    await validate_library_foreign_keys(
+        db,
+        institution_id,
+        standard_id=payload.standard_id,
+        division_id=payload.division_id or sm.division_id,
+    )
+    subj_id, canon_id, _ = await resolve_subject_lineage(
+        db,
+        payload.subject_id if payload.subject_id is not None else sm.subject_id,
+        sm.canonical_subject_id if payload.subject_id is None else None,
+        sm.subject_mapping_id,
+        standard_id=payload.standard_id,
+        board_id=sm.board_id,
+    )
+    if not subj_id and canon_id:
+        fallback_subj = (
+            await db.execute(
+                select(Subject.id)
+                .where(
+                    Subject.standard_id == payload.standard_id,
+                    Subject.canonical_subject_id == canon_id,
+                    Subject.is_active == True,
+                )
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if fallback_subj:
+            subj_id = fallback_subj
     if not subj_id:
-        raise HTTPException(status_code=400, detail="A target subject_id is required to assign reading homework.")
+        raise HTTPException(
+            status_code=400,
+            detail="Reading Homework requires a standard-level Subject entry in Academics -> Subjects before assigning.",
+        )
 
     resolved_ay = sm.academic_year_id or await resolve_institution_academic_year_id(db, institution_id)
     due = payload.due_date or (date.today() + timedelta(days=3))
