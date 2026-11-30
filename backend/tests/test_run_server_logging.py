@@ -468,3 +468,15 @@ def test_core_service_and_integrity_audit_logs_scrub_secrets(tmp_path, monkeypat
         if run_server._ROTATING_LOG_HANDLER is not None:
             run_server._ROTATING_LOG_HANDLER.close()
             run_server._ROTATING_LOG_HANDLER = None
+
+
+def test_resolve_app_version_metadata_does_not_freeze_stale_database_url(tmp_path, monkeypatch):
+    (tmp_path / "app").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(run_server, "BACKEND_DIR", tmp_path)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://postgres:wrong@127.0.0.1:5999/stale_db")
+    monkeypatch.delitem(sys.modules, "app.core.config", raising=False)
+
+    ver, _ = run_server._resolve_app_version_metadata()
+    assert ver
+    assert "app.core.config" not in sys.modules
+

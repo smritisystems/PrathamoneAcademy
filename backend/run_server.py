@@ -1484,17 +1484,18 @@ def _get_bootstrap_health_payload(backend_dir: Optional[Path] = None) -> dict:
 
 def _resolve_app_version_metadata() -> tuple[str, str]:
     """Return (VERSION, BUILD_NUMBER) without exposing secrets or failing when .env has not initialized."""
-    manifest_file = BACKEND_DIR / "app" / "release_manifest.json"
-    if manifest_file.is_file():
-        try:
-            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-            ver = str(manifest.get("version") or "").strip()
-            bld = str(manifest.get("build_number") or "").strip()
-            if ver:
-                return ver, bld or ver
-        except Exception:
-            pass
+    for manifest_file in (BACKEND_DIR / "app" / "release_manifest.json", BACKEND_DIR / "release_manifest.json"):
+        if manifest_file.is_file():
+            try:
+                manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+                ver = str(manifest.get("version") or "").strip()
+                bld = str(manifest.get("build_number") or "").strip()
+                if ver:
+                    return ver, bld or ver
+            except Exception:
+                pass
 
+    was_config_loaded = "app.core.config" in sys.modules
     had_db_url = "DATABASE_URL" in os.environ
     had_secret = "SECRET_KEY" in os.environ
     if not had_db_url:
@@ -1509,6 +1510,8 @@ def _resolve_app_version_metadata() -> tuple[str, str]:
     except Exception:
         return "1.194.1", "unknown"
     finally:
+        if not was_config_loaded:
+            sys.modules.pop("app.core.config", None)
         if not had_db_url:
             os.environ.pop("DATABASE_URL", None)
         if not had_secret:
@@ -2263,21 +2266,6 @@ def main():
         active_logs_dir,
     )
     _verify_pyd_integrity()
-    app_ver, build_num = _resolve_app_version_metadata()
-    try:
-        _append_integrity_audit_event(
-            active_logs_dir,
-            {
-                "actor": "core_service",
-                "operation": "server_startup",
-                "app_version": app_ver,
-                "build_number": build_num,
-                "outcome": "starting",
-                "reason": "Core service initialized with verified runtime manifest.",
-            },
-        )
-    except Exception:
-        pass
 
     pg_proc: Optional[subprocess.Popen] = None
     pg_port = int(os.getenv("POSTGRES_PORT", "5432"))
@@ -2302,6 +2290,22 @@ def main():
         db_pass = os.environ.get("POSTGRES_PASSWORD", "postgres")
         os.environ["POSTGRES_PORT"] = str(pg_port)
         os.environ["DATABASE_URL"] = f"postgresql+asyncpg://postgres:{db_pass}@127.0.0.1:{pg_port}/prashant_academy"
+
+    app_ver, build_num = _resolve_app_version_metadata()
+    try:
+        _append_integrity_audit_event(
+            active_logs_dir,
+            {
+                "actor": "core_service",
+                "operation": "server_startup",
+                "app_version": app_ver,
+                "build_number": build_num,
+                "outcome": "starting",
+                "reason": "Core service initialized with verified runtime manifest.",
+            },
+        )
+    except Exception:
+        pass
 
     static_dist = APP_ROOT / "frontend" / "dist"
     if static_dist.exists():
