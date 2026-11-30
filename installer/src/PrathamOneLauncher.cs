@@ -40,8 +40,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Smritisys & AITDL Networks")]
 [assembly: AssemblyProduct("PrathamOne EduOS")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 PrathamOne EduOS")]
-[assembly: AssemblyVersion("1.200.1.0")]
-[assembly: AssemblyFileVersion("1.200.1.0")]
+[assembly: AssemblyVersion("1.201.0.0")]
+[assembly: AssemblyFileVersion("1.201.0.0")]
 
 namespace PrathamOne
 {
@@ -129,34 +129,29 @@ namespace PrathamOne
                     }
                 }
 
-                // 1. Prefer <app>\logs\ (granted Users-Modify by Inno Setup; also writable on non-C drives)
-                if (!string.IsNullOrWhiteSpace(installDir))
+                // 1. Always use %LOCALAPPDATA%\PrathamOneEduOS\logs\ (never create or write logs inside <app>\logs\)
+                string localFallback = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "PrathamOneEduOS",
+                    "logs"
+                );
+                try { Directory.CreateDirectory(localFallback); } catch { }
+                if (IsDirectoryWritableProbe(localFallback))
                 {
-                    string appLogs = Path.Combine(installDir, "logs");
-                    if (!Directory.Exists(appLogs) && IsDirectoryWritableProbe(installDir))
-                    {
-                        try { Directory.CreateDirectory(appLogs); } catch { }
-                    }
-                    if (IsDirectoryWritableProbe(appLogs))
-                    {
-                        return appLogs;
-                    }
+                    return localFallback;
                 }
             }
             catch { }
 
-            // 2. Automatic UAC fallback to %LOCALAPPDATA%\PrathamOneEduOS\logs\ when <app> is read-only
-            string localFallback = Path.Combine(
+            if (!string.IsNullOrWhiteSpace(dataRoot))
+            {
+                return Path.Combine(dataRoot, "logs");
+            }
+            return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "PrathamOneEduOS",
                 "logs"
             );
-            try { Directory.CreateDirectory(localFallback); } catch { }
-            if (IsDirectoryWritableProbe(localFallback) || string.IsNullOrWhiteSpace(dataRoot))
-            {
-                return localFallback;
-            }
-            return Path.Combine(dataRoot, "logs");
         }
 
         internal static void AppendIntegrityAudit(string logsDir, string eventType, string message, string outcome = "info", string actor = "launcher")
@@ -633,7 +628,7 @@ namespace PrathamOne
 
             // Footer Label
             lblSplashFooter = new Label();
-            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.200.1";
+            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.201.0";
             lblSplashFooter.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular);
             lblSplashFooter.ForeColor = Color.FromArgb(130, 150, 172);
             lblSplashFooter.BackColor = SplashCanvasColor;

@@ -20,10 +20,10 @@
 #define MyAppName "PrathamOne EduOS"
 #define MyAppDirName "PrathamOneEduOS"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.200.1"
+  #define MyAppVersion "1.201.0"
 #endif
 #ifndef MyAppFileVersion
-  #define MyAppFileVersion "1.200.1.0"
+  #define MyAppFileVersion "1.201.0.0"
 #endif
 #ifndef MyOutputBaseFilename
   #ifdef UseReleasePayload
@@ -78,8 +78,6 @@ Name: "installrootca"; Description: "Install local SSL certificate for trusted H
 
 [Dirs]
 Name: "{app}"
-; Runtime logs directory in app root (Users-Modify lets non-admin users write logs; falls back to %LOCALAPPDATA%\PrathamOneEduOS\logs\ if read-only)
-Name: "{app}\logs"; Permissions: users-modify
 ; Institute Templates, Bulk Import Samples & Exports Workspace (user edits preserved across upgrades via onlyifdoesntexist)
 Name: "{app}\share"
 Name: "{app}\share\templates"
@@ -151,8 +149,10 @@ Source: "share\imports\fee_structure_sample.csv"; DestDir: "{app}\share\imports"
 Source: "share\imports\staff_import_sample.csv"; DestDir: "{app}\share\imports"; Flags: onlyifdoesntexist
 
 [InstallDelete]
-; NOTE (Rule 013): unins000 & InstallDelete NEVER delete user backups\, data\, logs\, or share\.
+; NOTE (Rule 013): unins000 & InstallDelete NEVER delete user backups\, data\, {code:GetWritableDataRoot}\logs\, or share\.
+; Remove legacy {app}\logs directory so runtime logs stay cleanly under %LOCALAPPDATA%\PrathamOneEduOS\logs\.
 Type: files; Name: "{app}\assets\Splash.gif"
+Type: filesandordirs; Name: "{app}\logs"
 
 [Icons]
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\assets\app_icon.ico"; Tasks: desktopicon

@@ -408,7 +408,7 @@ def test_start_embedded_postgres_uses_pg_ctl_start_for_elevated_safety(tmp_path,
     assert any("pg_ctl.exe" in cmd[0] and cmd[1] == "stop" for cmd in calls)
 
 
-def test_resolve_logs_dir_prefers_writable_app_logs_and_falls_back_to_localappdata(tmp_path, monkeypatch):
+def test_resolve_logs_dir_uses_localappdata_instead_of_app_logs(tmp_path, monkeypatch):
     app_root = tmp_path / "ProgramFilesApp"
     local_app = tmp_path / "LocalAppData"
     (app_root / "logs").mkdir(parents=True)
@@ -416,19 +416,14 @@ def test_resolve_logs_dir_prefers_writable_app_logs_and_falls_back_to_localappda
     monkeypatch.setenv("LOCALAPPDATA", str(local_app))
     monkeypatch.delenv("PRATHAM_LOGS_DIR", raising=False)
 
-    # 1. Writable <app>\logs\ (e.g., Inno Setup Users-Modify ACL) wins first
+    # Even if <app>\logs\ exists and is writable, logs stay in %LOCALAPPDATA%\PrathamOneEduOS\logs
     resolved = run_server._resolve_logs_dir(app_root, data_root)
-    assert resolved == app_root / "logs"
+    assert resolved == local_app / "PrathamOneEduOS" / "logs"
 
-    # 2. If <app>\logs\ is read-only / unwritable, falls back automatically to %LOCALAPPDATA%\PrathamOneEduOS\logs
-    orig_writable = run_server._is_dir_writable
-    monkeypatch.setattr(
-        run_server,
-        "_is_dir_writable",
-        lambda p: False if str(p).startswith(str(app_root)) else orig_writable(p),
-    )
-    fallback = run_server._resolve_logs_dir(app_root, data_root, create_app_logs=True)
-    assert fallback == local_app / "PrathamOneEduOS" / "logs"
+    # When explicit non-default --data-root is passed (e.g. sandbox test), honor data_root\logs
+    custom_root = tmp_path / "IsolatedSandbox"
+    custom_root.mkdir(parents=True)
+    assert run_server._resolve_logs_dir(app_root, custom_root) == custom_root / "logs"
 
 
 def test_core_service_and_integrity_audit_logs_scrub_secrets(tmp_path, monkeypatch):

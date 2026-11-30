@@ -123,18 +123,12 @@ def _resolve_data_root(app_root: Path) -> Path:
 
 
 def _resolve_logs_dir(app_root: Path, data_root: Path, create_app_logs: bool = False) -> Path:
-    """Resolve logs/ preferring writable <app>/logs with UAC fallback to %LOCALAPPDATA%/PrathamOneEduOS/logs."""
+    """Resolve logs/ strictly in PRATHAM_LOGS_DIR, %LOCALAPPDATA%/PrathamOneEduOS/logs, or explicit --data-root/logs (never <app>/logs)."""
     env_logs = os.getenv("PRATHAM_LOGS_DIR", "").strip()
     if env_logs:
         cand = Path(env_logs)
         if _is_dir_writable(cand):
             return cand
-
-    app_logs = app_root / "logs"
-    if app_logs.is_dir() and _is_dir_writable(app_logs):
-        return app_logs
-    if create_app_logs and _is_dir_writable(app_logs):
-        return app_logs
 
     local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
     default_local_root = (Path(local_app_data) / "PrathamOneEduOS") if local_app_data else None
@@ -152,6 +146,10 @@ def _resolve_logs_dir(app_root: Path, data_root: Path, create_app_logs: bool = F
         if _is_dir_writable(fallback):
             return fallback
 
+    if data_root.resolve() != app_root.resolve():
+        return data_root / "logs"
+    if default_local_root is not None:
+        return default_local_root / "logs"
     return data_root / "logs"
 
 
