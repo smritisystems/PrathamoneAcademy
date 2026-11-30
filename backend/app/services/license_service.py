@@ -304,10 +304,21 @@ def calculate_license_mode(
         return "grace" if offline_grace else "active"
 
     expires_at = payload.get("expires_at")
+    provisional_expires_at = payload.get("provisional_expires_at")
+    provisional_day = None
+    if isinstance(provisional_expires_at, str) and len(provisional_expires_at) >= 10:
+        try:
+            provisional_day = date.fromisoformat(provisional_expires_at[:10])
+        except ValueError:
+            provisional_day = None
     try:
-        if not expires_at or date.fromisoformat(expires_at) >= today:
+        if not expires_at:
             return "grace" if offline_grace else "active"
         expiry_day = date.fromisoformat(expires_at)
+        if provisional_day and provisional_day > expiry_day:
+            expiry_day = provisional_day
+        if expiry_day >= today:
+            return "grace" if offline_grace else "active"
     except (TypeError, ValueError) as exc:
         raise LicenseArtifactError("License validity dates are invalid.") from exc
 
@@ -451,6 +462,7 @@ async def customer_create_reactivation_request(
     surrender_confirmed: bool = False,
     surrender_reason: str | None = None,
     surrendered_activation_id: int | None = None,
+    allow_provisional: bool = True,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Submits a license reactivation request using POST /api/license/reactivations.
@@ -469,6 +481,7 @@ async def customer_create_reactivation_request(
         "activation_identifier": activation_identifier,
         "refresh_public_key": refresh_public_key,
         "surrender_confirmed": surrender_confirmed,
+        "allow_provisional": allow_provisional,
     }
     if surrender_confirmed:
         if not surrender_reason or len(surrender_reason.strip()) < 10:

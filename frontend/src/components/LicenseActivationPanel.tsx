@@ -458,7 +458,14 @@ export default function LicenseActivationPanel({ institutionId, editScope }: Lic
             <div className="mt-5 grid gap-3 sm:grid-cols-2">
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">License state</p>
-                <p className="mt-1 text-sm font-bold capitalize text-slate-900">{licenseStatus?.mode || 'Loading'}</p>
+                <p className="mt-1 text-sm font-bold capitalize text-slate-900">
+                  {licenseStatus?.mode || 'Loading'}
+                  {licenseStatus?.provisional && (
+                    <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold normal-case text-amber-800">
+                      7-Day Provisional
+                    </span>
+                  )}
+                </p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Edition / model</p>
@@ -477,6 +484,22 @@ export default function LicenseActivationPanel({ institutionId, editScope }: Lic
               </div>
             </div>
 
+            {licenseStatus?.status_reason_message && (
+              <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900">
+                <span className="font-bold">
+                  {licenseStatus.status_reason_code ? `[${licenseStatus.status_reason_code}] ` : 'Status Notice: '}
+                </span>
+                {licenseStatus.status_reason_message}
+              </div>
+            )}
+            {licenseStatus?.provisional && licenseStatus?.provisional_expires_at && (
+              <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                <span className="font-bold">7-Day Provisional Review Active:</span> Valid immediately for uninterrupted use.
+                If no administrator action or concurrent-seat conflict occurs by{' '}
+                <span className="font-mono font-semibold">{licenseStatus.provisional_expires_at}</span>,
+                it auto-clears automatically.
+              </div>
+            )}
             {licenseStatus?.document_id && (
               <p className="mt-3 break-all text-xs text-slate-500">
                 Signed document ID: <span className="font-mono">{licenseStatus.document_id}</span>

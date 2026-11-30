@@ -5,8 +5,8 @@
 **Version:** 1.0.0  
 **Organization:** Smritisys & AITDL Networks  
 **Product Architect:** Jawahar R Mallah  
-**Last Reindexed:** 2026-11-30 14:22:23<br>
-**Total Indexed Items:** 766<br>
+**Last Reindexed:** 2026-11-30 20:55:30<br>
+**Total Indexed Items:** 769<br>
 
 ---
 
@@ -26,7 +26,7 @@
 | `09` | [09_FEES_PAYMENTS](#09_fees_payments) | **58** | Fee Structures, Payments & Receipts |
 | `10` | [10_FINANCE_ACCOUNTING](#10_finance_accounting) | **6** | Finance, Accounting & Ledgers |
 | `11` | [11_REPORTS_EXPORTS](#11_reports_exports) | **19** | Reports, Analytics & Data Grids |
-| `12` | [12_RBAC_SECURITY](#12_rbac_security) | **19** | RBAC, Security & Permissions |
+| `12` | [12_RBAC_SECURITY](#12_rbac_security) | **22** | RBAC, Security & Permissions |
 | `13` | [13_SYSADMIN_SETTINGS](#13_sysadmin_settings) | **21** | Sysadmin Center & System Settings |
 | `14` | [14_PRINTING_DOCUMENTS](#14_printing_documents) | **15** | Document Generation & Print Engine |
 | `15` | [15_INTEGRATIONS](#15_integrations) | **11** | Integrations, Messaging & Importers |
@@ -351,6 +351,9 @@
 
 | Document Title | Type | Version | Date | Status | Relative Document Link | Related Modules |
 |---|---|---|---|---|---|---|
+| **2026-11-30_LICENSING_ARCHITECTURE-BLUEPRINT_7D-AUTO-ACTIVATION-AND-RISK-GOVERNANCE_V1.pdf** | `DOCUMENT` | `1.0` | 2026-11-30 | `Approved` | [2026-11-30_LICENSING_ARCHITECTURE-BLUEPRINT_7D-AUTO-ACTIVATION-AND-RISK-GOVERNANCE_V1.pdf](12_RBAC_SECURITY/2026-11-30_LICENSING_ARCHITECTURE-BLUEPRINT_7D-AUTO-ACTIVATION-AND-RISK-GOVERNANCE_V1.pdf) | - |
+| **2026-11-30_LICENSING_ARCHITECTURE-BLUEPRINT_7D-AUTO-ACTIVATION-AND-RISK-GOVERNANCE_V1.pptx** | `DOCUMENT` | `1.0` | 2026-11-30 | `Approved` | [2026-11-30_LICENSING_ARCHITECTURE-BLUEPRINT_7D-AUTO-ACTIVATION-AND-RISK-GOVERNANCE_V1.pptx](12_RBAC_SECURITY/2026-11-30_LICENSING_ARCHITECTURE-BLUEPRINT_7D-AUTO-ACTIVATION-AND-RISK-GOVERNANCE_V1.pptx) | - |
+| **Architecture Blueprint: 7-Day Optimistic Activation, Automated Risk Governance & Delegated Review** | `SPEC` | `1.0` | 2026-11-30 | `Approved` | [2026-11-30_LICENSING_ARCHITECTURE-SPEC_7D-AUTO-ACTIVATION-AND-RISK-GOVERNANCE_V1.md](12_RBAC_SECURITY/2026-11-30_LICENSING_ARCHITECTURE-SPEC_7D-AUTO-ACTIVATION-AND-RISK-GOVERNANCE_V1.md) | 16_DATABASE_API, 25_BUSINESS_REQUIREMENTS |
 | **CodeX Security & Cross-Module Enforcement Forensic Audit** | `REPORT` | `1.0` | 2026-11-07 | `Approved` | [2026-11-07_RBAC-SECURITY_AUDIT-REPORT_CODEX-SECURITY-AND-CROSS-MODULE-ENFORCEMENT_V1.md](12_RBAC_SECURITY/2026-11-07_RBAC-SECURITY_AUDIT-REPORT_CODEX-SECURITY-AND-CROSS-MODULE-ENFORCEMENT_V1.md) | 09_FEES_PAYMENTS, 06_TEACHER_PAYROLL, 11_REPORTS_EXPORTS, 17_UI_UX_DESIGN |
 | **Data Privacy and Security Governance** | `POLICY-FRAMEWORK` | `1.0` | 2026-11-03 | `Approved` | [2026-11-03_RBAC_SECURITY_POLICY-FRAMEWORK_DATA-PRIVACY-AND-SECURITY_V1.md](12_RBAC_SECURITY/2026-11-03_RBAC_SECURITY_POLICY-FRAMEWORK_DATA-PRIVACY-AND-SECURITY_V1.md) | - |
 | **Financial Permissions and Approval Matrix** | `MATRIX` | `1.0` | 2026-11-09 | `Approved` | [2026-11-09_RBAC-SECURITY_SPECIFICATION_FINANCIAL-PERMISSIONS-APPROVAL-MATRIX_V1.md](12_RBAC_SECURITY/2026-11-09_RBAC-SECURITY_SPECIFICATION_FINANCIAL-PERMISSIONS-APPROVAL-MATRIX_V1.md) | 09_FEES_PAYMENTS, 10_FINANCE_ACCOUNTING |

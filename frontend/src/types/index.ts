@@ -59,6 +59,11 @@ export interface LicenseStatusResponse {
   edition: string | null
   expires_at: string | null
   issued_at: string | null
+  provisional?: boolean
+  provisional_expires_at?: string | null
+  review_status?: string | null
+  status_reason_code?: string | null
+  status_reason_message?: string | null
   offline_validity_days: number | null
   registration: LicenseRegistration | null
   refresh_status: 'not_activated' | 'manual_required' | 'up_to_date' | 'retry_scheduled' | 'unavailable' | 'refreshed'
