@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-29
+ * @updated     2026-11-30
  *
  * @description Master application shell component providing header navigation, collapsible sidebar, and main view outlet.
  */
@@ -502,8 +502,13 @@ export default function Layout() {
           )
         }
         initialProfile={instituteProfile}
+        licenseMode={licenseStatus?.mode}
         onComplete={() => setIsOnboardingWizardDeferred(true)}
         onDefer={() => setIsOnboardingWizardDeferred(true)}
+        onOpenLicenseModal={() => {
+          setIsOnboardingWizardDeferred(true)
+          setIsInitialLicenseModalOpen(true)
+        }}
       />
 
       {/* Mandatory First-Run Master Password Change Modal */}

@@ -20,10 +20,10 @@
 #define MyAppName "PrathamOne EduOS"
 #define MyAppDirName "PrathamOneEduOS"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.198.0"
+  #define MyAppVersion "1.198.1"
 #endif
 #ifndef MyAppFileVersion
-  #define MyAppFileVersion "1.198.0.0"
+  #define MyAppFileVersion "1.198.1.0"
 #endif
 #ifndef MyOutputBaseFilename
   #ifdef UseReleasePayload

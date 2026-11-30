@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-27
- * @updated     2026-11-27
+ * @updated     2026-11-30
  *
  * @description Guided first-launch Institution Profile Setup wizard for fresh coaching institute
  */
@@ -28,6 +28,7 @@ import {
   Upload,
   ShieldCheck,
   AlertCircle,
+  KeyRound,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { settingsApi } from '../api/endpoints'
@@ -44,8 +45,10 @@ import type { InstituteProfile } from '../types'
 export interface InstitutionOnboardingWizardProps {
   isOpen: boolean
   initialProfile?: Partial<InstituteProfile> | null
+  licenseMode?: string | null
   onComplete: (saved: InstituteProfile) => void
   onDefer?: () => void
+  onOpenLicenseModal?: () => void
 }
 
 type StepIndex = 1 | 2 | 3
@@ -53,8 +56,10 @@ type StepIndex = 1 | 2 | 3
 export default function InstitutionOnboardingWizard({
   isOpen,
   initialProfile,
+  licenseMode,
   onComplete,
   onDefer,
+  onOpenLicenseModal,
 }: InstitutionOnboardingWizardProps) {
   const queryClient = useQueryClient()
   const [step, setStep] = useState<StepIndex>(1)
@@ -164,6 +169,12 @@ export default function InstitutionOnboardingWizard({
   })
 
   if (!isOpen) return null
+
+  const isEvaluationBlocked =
+    licenseMode === 'evaluation' ||
+    licenseMode === 'unactivated' ||
+    licenseMode === 'invalid' ||
+    /evaluation mode|activate or renew the license|free trial has ended/i.test(formError || '')
 
   const updateField = (key: keyof typeof form, value: string) => {
     setFormError(null)
@@ -278,6 +289,39 @@ export default function InstitutionOnboardingWizard({
             <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
               <span>{formError}</span>
+            </div>
+          )}
+
+          {isEvaluationBlocked && (onOpenLicenseModal || onDefer) && (
+            <div className="flex flex-col gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-3 text-xs text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="font-semibold">License Required to Save Changes</p>
+                <p className="text-[11px] text-amber-800">
+                  Activate a license to save your institute profile, or continue without a license in read-only Evaluation Mode.
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {onOpenLicenseModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenLicenseModal}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2D6B] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#082354]"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>Continue with License</span>
+                  </button>
+                )}
+                {onDefer && (
+                  <button
+                    type="button"
+                    onClick={onDefer}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100/60"
+                  >
+                    <span>Continue Without License</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -546,13 +590,13 @@ export default function InstitutionOnboardingWizard({
                   <span>Back</span>
                 </button>
               )}
-              {onDefer && !isPlaceholderInstituteName(initialProfile?.name) && (
+              {onDefer && (isEvaluationBlocked || !isPlaceholderInstituteName(initialProfile?.name)) && (
                 <button
                   type="button"
                   onClick={onDefer}
                   className="rounded-lg px-3 py-2 text-xs font-medium text-slate-500 hover:bg-slate-100"
                 >
-                  Complete Later
+                  {isEvaluationBlocked ? 'Skip for Now' : 'Complete Later'}
                 </button>
               )}
             </div>
