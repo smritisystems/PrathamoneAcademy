@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-16
-#  * @updated     2026-11-26
+#  * @updated     2026-11-30
 #  *
 #  * @description Verifies signed license artifacts and calculates local entitlement state.
 #  */
@@ -508,11 +508,15 @@ async def customer_create_reactivation_request(
     status = data.get("status", "pending")
     phone = data.get("registered_phone") or data.get("phone") or data.get("support_phone")
     message = data.get("message")
+    decision_reason = data.get("decision_reason") or data.get("approval_remark")
     return {
         "id": str(req_id) if req_id is not None else None,
         "status": status,
         "registered_phone": phone,
         "message": message,
+        "decision_reason": decision_reason,
+        "auto_approved": bool(data.get("auto_approved", status == "approved")),
+        "auto_approval_mode": data.get("auto_approval_mode"),
         "raw": data,
     }
 
@@ -561,11 +565,13 @@ async def customer_poll_reactivation_status(
     status = data.get("status", "pending")
     phone = data.get("registered_phone") or data.get("phone")
     message = data.get("message")
+    decision_reason = data.get("decision_reason") or data.get("approval_remark")
     return {
         "id": str(request_id),
         "status": status,
         "registered_phone": phone,
         "message": message,
+        "decision_reason": decision_reason,
         "raw": data,
     }
 

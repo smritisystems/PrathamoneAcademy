@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-16
-#  * @updated     2026-11-29
+#  * @updated     2026-11-30
 #  *
 #  * @description License activation, signed snapshot storage, status, and API enforcement.
 #  */
@@ -1311,9 +1311,19 @@ async def activate_license(
     ):
         raise HTTPException(status_code=502, detail="Signed artifact does not match this institution installation.")
 
+    raw_remark = response_body.get("approval_remark") or response_body.get("decision_reason")
+    approval_remark = raw_remark.strip()[:240] if isinstance(raw_remark, str) and raw_remark.strip() else None
+    raw_mode = response_body.get("approval_mode")
+    approval_mode = raw_mode.strip()[:64] if isinstance(raw_mode, str) and raw_mode.strip() else None
+
     artifact_json = json.dumps(envelope, separators=(",", ":"), sort_keys=True)
+    artifact_audit_note = (
+        f"Signed license snapshot verified ({approval_remark})."
+        if approval_remark
+        else "Signed license snapshot verified using the configured public key."
+    )
     await _save_setting(db, target_institution_id, current_user, _SETTING_ARTIFACT,
-        artifact_json, "Signed license snapshot verified using the configured public key.")
+        artifact_json, artifact_audit_note)
     if isinstance(payload.get("serial_number"), str):
         await _save_setting(
             db, target_institution_id, current_user, _SETTING_SERIAL_NUMBER,
@@ -1336,6 +1346,8 @@ async def activate_license(
         "license_model": payload["license_model"],
         "edition": payload.get("edition"),
         "expires_at": payload.get("expires_at"),
+        "approval_remark": approval_remark,
+        "approval_mode": approval_mode,
     }
 
 
@@ -1822,6 +1834,9 @@ async def customer_reactivation_request(
         "status": req_res["status"],
         "registered_phone": req_res.get("registered_phone"),
         "message": req_res.get("message"),
+        "decision_reason": req_res.get("decision_reason"),
+        "auto_approved": req_res.get("auto_approved"),
+        "auto_approval_mode": req_res.get("auto_approval_mode"),
     }
 
 
@@ -1867,6 +1882,7 @@ async def customer_reactivation_poll(
         "status": poll_res["status"],
         "registered_phone": poll_res.get("registered_phone"),
         "message": poll_res.get("message"),
+        "decision_reason": poll_res.get("decision_reason"),
     }
 
 

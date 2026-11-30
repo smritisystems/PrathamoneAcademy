@@ -2156,6 +2156,9 @@ export const licenseApi = {
       status: 'approved' | 'pending' | 'rejected' | 'expired'
       registered_phone?: string
       message?: string
+      decision_reason?: string | null
+      auto_approved?: boolean
+      auto_approval_mode?: string | null
     }>(
       '/license/customer/request',
       {
@@ -2179,6 +2182,7 @@ export const licenseApi = {
       status: 'approved' | 'pending' | 'rejected' | 'expired'
       registered_phone?: string
       message?: string
+      decision_reason?: string | null
     }>(`/license/customer/request/${request_id}`, {
       params: institution_id ? { institution_id } : undefined,
       headers: session_token ? { 'X-License-Session': session_token } : undefined,
