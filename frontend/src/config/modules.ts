@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-10
- * @updated     2026-11-29
+ * @updated     2026-12-03
  *
  * @description Canonical Module Registry (SSOT) defining all application workspaces, icons, routes, and permissions.
  */
@@ -49,7 +49,7 @@ import {
   TrendingUp,
   LucideIcon,
 } from 'lucide-react'
-import type { User, NavigationModule, NavigationSubItem } from '../types'
+import type { User, NavigationModule, NavigationSubItem, LicenseStatusResponse } from '../types'
 import { isUserSysAdmin } from '../store/authStore'
 
 export interface ModuleDefinition {
@@ -574,6 +574,122 @@ export function getAuthorizedModules(user: User | null): ModuleDefinition[] {
 
     return true
   })
+}
+
+export const UI_TO_LICENSE_MODULE_MAP: Record<string, string> = {
+  dashboard: 'dashboard',
+  catalogue: 'academic_management',
+  academic: 'academic_management',
+  crm: 'crm',
+  students: 'students',
+  fees: 'billing',
+  expenses: 'accounting',
+  budgeting: 'accounting',
+  teachers: 'staff',
+  staff: 'staff',
+  teacher_payroll: 'payroll',
+  attendance: 'attendance',
+  examinations: 'examinations',
+  planning: 'planning',
+  homework: 'homework',
+  eduboard: 'eduboard',
+  courses: 'study_materials',
+  reports: 'reports',
+  forms: 'forms',
+  communication: 'communication',
+  import_export: 'data_management',
+  install: 'core',
+  video_studio: 'video_studio',
+  users: 'staff',
+  releases: 'releases',
+  training: 'training',
+  housekeeping: 'housekeeping',
+  settings: 'administration',
+  help: 'core',
+  sysadmin: 'administration',
+}
+
+const ROUTE_PREFIX_TO_LICENSE_MODULE: Array<[string, string]> = [
+  ['/license-activation', 'core'],
+  ['/reports/intelligence', 'premium_analytics'],
+  ['/reports', 'reports'],
+  ['/crm', 'crm'],
+  ['/leads', 'crm'],
+  ['/students', 'students'],
+  ['/student-portal', 'students'],
+  ['/student/dashboard', 'students'],
+  ['/fees', 'billing'],
+  ['/finance', 'accounting'],
+  ['/expenses', 'accounting'],
+  ['/budgeting', 'accounting'],
+  ['/teacher-payroll', 'payroll'],
+  ['/attendance', 'attendance'],
+  ['/examinations', 'examinations'],
+  ['/homework', 'homework'],
+  ['/planning', 'planning'],
+  ['/tasks', 'planning'],
+  ['/eduboard', 'eduboard'],
+  ['/courses', 'study_materials'],
+  ['/library', 'study_materials'],
+  ['/video-studio', 'video_studio'],
+  ['/forms', 'forms'],
+  ['/communication', 'communication'],
+  ['/chat', 'communication'],
+  ['/import-export', 'data_management'],
+  ['/teachers', 'staff'],
+  ['/staff', 'staff'],
+  ['/users', 'staff'],
+  ['/academic', 'academic_management'],
+  ['/catalogue', 'academic_management'],
+  ['/boards', 'academic_management'],
+  ['/standards', 'academic_management'],
+  ['/subjects', 'academic_management'],
+  ['/batches', 'academic_management'],
+  ['/timetable', 'academic_management'],
+  ['/housekeeping', 'housekeeping'],
+  ['/backup-restore', 'housekeeping'],
+  ['/releases', 'releases'],
+  ['/training', 'training'],
+  ['/settings', 'administration'],
+  ['/sysadmin', 'administration'],
+  ['/dashboard', 'dashboard'],
+  ['/help', 'core'],
+  ['/install', 'core'],
+]
+
+export function getLicenseModuleKey(moduleId: string): string {
+  return UI_TO_LICENSE_MODULE_MAP[moduleId] || 'core'
+}
+
+export function getPathLicenseModuleKey(pathname: string): string | null {
+  const clean = pathname.toLowerCase()
+  for (const [prefix, licenseKey] of ROUTE_PREFIX_TO_LICENSE_MODULE) {
+    if (clean === prefix || clean.startsWith(`${prefix}/`)) {
+      return licenseKey
+    }
+  }
+  return null
+}
+
+export function isLicenseModuleEnabled(
+  licenseStatus: LicenseStatusResponse | null | undefined,
+  licenseModuleKey: string | null | undefined,
+  isTrainingMode = false
+): boolean {
+  if (isTrainingMode || !licenseStatus || !licenseModuleKey || licenseModuleKey === 'core') {
+    return true
+  }
+  if (Array.isArray(licenseStatus.locked_modules) && licenseStatus.locked_modules.includes(licenseModuleKey)) {
+    return false
+  }
+  if (
+    Array.isArray(licenseStatus.active_modules) &&
+    licenseStatus.active_modules.length > 0 &&
+    !licenseStatus.active_modules.includes('all')
+  ) {
+    return licenseStatus.active_modules.includes(licenseModuleKey)
+  }
+  return true
 }
 
 export function getModuleById(id: string): ModuleDefinition | undefined {

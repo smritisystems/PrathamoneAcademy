@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-04
- * @updated     2026-11-29
+ * @updated     2026-12-03
  *
  * @description Dedicated student portal dashboard presenting enrolled courses, timetable, and exam results.
  */
@@ -30,6 +30,7 @@ import {
 import toast from 'react-hot-toast'
 import { studentPortalApi, studentsApi, homeworkApi, eduboardApi, libraryApi } from '../api/endpoints'
 import { useAuthStore } from '../store/authStore'
+import { useLicenseModules } from '../hooks/useLicenseModules'
 import { StatusBadge } from '../components/Badge'
 import Modal from '../components/Modal'
 import EduBoardCanvas from '../components/eduboard/EduBoardCanvas'
@@ -101,6 +102,10 @@ export default function StudentDashboardPage() {
     : undefined
 
   const isStaffOrAdmin = user?.role !== 'student'
+  const { isModuleEnabled } = useLicenseModules()
+  const allowHomeworkModule = isModuleEnabled('homework')
+  const allowEduBoardModule = isModuleEnabled('eduboard')
+  const allowStudyMaterialsModule = isModuleEnabled('study_materials')
 
   const [activeTab, setActiveTab] = useState<PortalTab>('home')
   const [selectedStudentId, setSelectedStudentId] = useState<number | undefined>(urlStudentId)
@@ -263,7 +268,7 @@ export default function StudentDashboardPage() {
           search: librarySearch.trim() || undefined,
         })
         .then((r) => r.data),
-    enabled: activeTab === 'materials',
+    enabled: activeTab === 'materials' && allowStudyMaterialsModule,
     staleTime: 60 * 1000,
     placeholderData: (prev) => prev,
   })
@@ -271,14 +276,14 @@ export default function StudentDashboardPage() {
   const { data: libraryPoliciesData } = useQuery({
     queryKey: ['library-policies-student'],
     queryFn: () => libraryApi.getPolicies().then((r) => r.data.policies),
-    enabled: activeTab === 'materials',
+    enabled: activeTab === 'materials' && allowStudyMaterialsModule,
     staleTime: 5 * 60 * 1000,
   })
 
   const { data: studentCollectionsData } = useQuery({
     queryKey: ['library-collections-student', effectiveId],
     queryFn: () => libraryApi.listCollections().then((r) => r.data.collections),
-    enabled: activeTab === 'materials',
+    enabled: activeTab === 'materials' && allowStudyMaterialsModule,
     staleTime: 2 * 60 * 1000,
   })
 
@@ -288,7 +293,7 @@ export default function StudentDashboardPage() {
       typeof eduboardApi?.listStudentBoards === 'function'
         ? eduboardApi.listStudentBoards(effectiveId).then((r) => r.data)
         : Promise.resolve({ items: [] as EduBoardSummaryItem[], total: 0 }),
-    enabled: activeTab === 'materials' || activeTab === 'home',
+    enabled: (activeTab === 'materials' || activeTab === 'home') && allowEduBoardModule,
   })
 
   const [selectedEduBoardId, setSelectedEduBoardId] = useState<number | null>(null)
@@ -299,7 +304,7 @@ export default function StudentDashboardPage() {
       selectedEduBoardId && typeof eduboardApi?.getStudentBoardDetail === 'function'
         ? eduboardApi.getStudentBoardDetail(selectedEduBoardId, effectiveId).then((r) => r.data)
         : Promise.resolve(null),
-    enabled: !!selectedEduBoardId,
+    enabled: !!selectedEduBoardId && allowEduBoardModule,
   })
 
   // 9. Fetch Profile
@@ -325,7 +330,7 @@ export default function StudentDashboardPage() {
       student_id: effectiveId,
       status: homeworkFilter !== 'all' ? homeworkFilter : undefined,
     }).then((r) => r.data),
-    enabled: !!effectiveId,
+    enabled: !!effectiveId && allowHomeworkModule,
   })
 
   const { data: studentHwDash, refetch: refetchStudentHwDash } = useQuery<StudentHomeworkDashboard | undefined>({
@@ -334,7 +339,7 @@ export default function StudentDashboardPage() {
       typeof homeworkApi.getStudentDashboard === 'function'
         ? homeworkApi.getStudentDashboard({ student_id: effectiveId }).then((r) => r.data)
         : Promise.resolve(undefined),
-    enabled: activeTab === 'homework' && !!effectiveId,
+    enabled: activeTab === 'homework' && !!effectiveId && allowHomeworkModule,
   })
 
   const { data: hwNotifsData, refetch: refetchHwNotifs } = useQuery<{
@@ -346,7 +351,7 @@ export default function StudentDashboardPage() {
       typeof homeworkApi.getMyNotifications === 'function'
         ? homeworkApi.getMyNotifications({ unread_only: true }).then((r) => r.data)
         : Promise.resolve({ items: [], unread_count: 0 }),
-    enabled: activeTab === 'homework',
+    enabled: activeTab === 'homework' && allowHomeworkModule,
   })
 
   const homeworkItems: StudentPortalHomeworkItem[] = homeworkData?.items || []

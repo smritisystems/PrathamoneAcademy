@@ -11,13 +11,14 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-12-01
+#  * @updated     2026-12-03
 #  *
 #  * @description Global application settings, environment variables, security secrets, and CORS policies.
 #  */
 
 import hashlib
 import os
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 from typing import Any, List
 import json
@@ -57,7 +58,7 @@ PRODUCT_APP_ICON_URL = "/artwork/16112026/001/path8-5-8.png"
 
 
 class Settings(BaseSettings):
-    DATABASE_URL: str
+    DATABASE_URL: str = ""
     SECRET_KEY: str = _INSECURE_DEFAULT
     ALGORITHM: str = "HS256"
     # Shortened from 24 h to 60 min for security; use refresh tokens for long sessions
@@ -68,14 +69,15 @@ class Settings(BaseSettings):
     PRODUCT_DESCRIPTION: str = "PrathamOne EduOS — Education Operating System"
     EDITION: str = "Coaching Institute Edition"
     TAGLINE: str = "COACHING MANAGEMENT. SIMPLIFIED."
-    VERSION: str = "1.201.1"
-    BUILD_NUMBER: str = "2026.11.30-REV-365-v1.201.1-C3B0C3FB"
+    VERSION: str = "1.201.2"
+    BUILD_NUMBER: str = "2026.12.02-REV-366-v1.201.2-AE563F89"
     RELEASE_CHANNEL: str = "Release Candidate"
     RELEASE_STATUS: str = "Minor Release Candidate"
-    BUILD_DATE: str = "2026-11-30"
+    BUILD_DATE: str = "2026-12-02"
     AUTHOR: str = "Jawahar R Mallah"
     ORGANIZATION: str = "Smritisys & AITDL Networks"
     LICENSE_AUTHORITY_URL: str = "https://smritisys.com"
+    PRATHAMONE_HEALTH_PING_URL: str = ""
     LICENSE_PRODUCT_CODE: str = "prathamone-eduos"
     LICENSE_PUBLIC_KEYS_JSON: str = '{"smritisys-ed25519-2026-11":"GWsJlKHUjTYmSDpi8JmsGb43NoR6S1qL1jIy1jzBC4w"}'
     LICENSE_ENFORCEMENT_STAGE: str = "enforced"
@@ -185,9 +187,35 @@ class Settings(BaseSettings):
                 merged.append(c)
         return merged
 
+    @model_validator(mode="after")
+    def _populate_sealed_vault_secrets(self) -> "Settings":
+        """Fill DATABASE_URL / SECRET_KEY from DPAPI-sealed vault.dpapi unless explicitly passed via env/init."""
+        env_has_db = bool(os.getenv("DATABASE_URL", "").strip())
+        env_has_sec = bool(os.getenv("SECRET_KEY", "").strip())
+        need_db = not str(self.DATABASE_URL or "").strip() or (not env_has_db and bool(os.getenv("PRATHAM_DATA_ROOT", "").strip()))
+        need_secret = (
+            ("SECRET_KEY" not in self.model_fields_set and self.SECRET_KEY == _INSECURE_DEFAULT)
+            or (not env_has_sec and bool(os.getenv("PRATHAM_DATA_ROOT", "").strip()))
+        )
+        if need_db or need_secret:
+            from app.core.vault_secrets import load_unsealed_runtime_secrets
+
+            sealed = load_unsealed_runtime_secrets()
+            if need_db and sealed.get("DATABASE_URL"):
+                self.DATABASE_URL = sealed["DATABASE_URL"]
+            if need_secret and sealed.get("SECRET_KEY"):
+                self.SECRET_KEY = sealed["SECRET_KEY"]
+        return self
+
     def validate_security(self) -> None:
-        """Fail fast in production when insecure defaults are detected."""
+        """Fail fast in production when insecure defaults or missing DB URLs are detected."""
         if not self.DEBUG:
+            if not str(self.DATABASE_URL or "").strip():
+                print(
+                    "FATAL: DATABASE_URL is not configured in environment, .env, or sealed vault.dpapi.",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
             secret_digest = hashlib.sha256(self.SECRET_KEY.encode("utf-8", "ignore")).hexdigest()
             if (
                 self.SECRET_KEY in _INSECURE_SECRETS

@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-04
-#  * @updated     2026-11-30
+#  * @updated     2026-12-03
 #  *
 #  * @description API endpoints dedicated to authenticated student dashboard views, digital homework, attendance calendar, and report cards.
 #  */
@@ -24,7 +24,7 @@ from datetime import date, datetime
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel
 
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_, or_, desc, case
 from sqlalchemy.orm import selectinload
@@ -1525,12 +1525,23 @@ async def get_single_student_report_card(
 
 @router.post("/fees/pay-online")
 async def pay_student_fees_online(
+    request: Request,
     payload: StudentOnlinePaymentPayload,
     student_id: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
 ):
     """Executes online fee payment checkout against student invoice and issues official receipt."""
+    from app.api.v1.endpoints.license import is_lease_module_allowed
+    from app.services.license_service import get_verified_lease_claims
+
+    claims = get_verified_lease_claims(request)
+    if not is_lease_module_allowed(claims, "billing") or not is_lease_module_allowed(claims, "accounting"):
+        raise HTTPException(
+            status_code=423,
+            detail="The billing module is not included in this license.",
+        )
+
     student = await get_effective_student(db, current_user, student_id)
 
     invoice = await db.get(FeeInvoice, payload.invoice_id)

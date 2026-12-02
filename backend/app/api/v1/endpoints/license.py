@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-16
-#  * @updated     2026-11-30
+#  * @updated     2026-12-03
 #  *
 #  * @description License activation, signed snapshot storage, status, and API enforcement.
 #  */
@@ -28,7 +28,7 @@ from uuid import uuid4
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -47,7 +47,7 @@ from app.core.deps import (
     is_sysadmin,
     require_role,
 )
-from app.models.institution import Institution
+from app.models.institution import Institution, InstitutionBranch
 from app.models.settings import InstitutionSetting, SettingAuditLog
 from app.models.user import User
 from app.services.license_service import (
@@ -106,6 +106,12 @@ _ACTIVATION_IDENTIFIER_PATTERN = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
     re.IGNORECASE,
 )
+_CORE_SAFE_READ_PATHS = (
+    "/users/me",
+    "/settings/profile",
+    "/institutions",
+    "/academic-years",
+)
 _ROUTE_MODULES = (
     ("/reports/intelligence", "premium_analytics"),
     ("/academic-years", "academic_management"),
@@ -120,21 +126,21 @@ _ROUTE_MODULES = (
     ("/students", "students"),
     ("/student-portal", "students"),
     ("/attendance", "attendance"),
-    ("/fees/concessions/reports", "reports"),
-    ("/fees/concessions/dashboard", "dashboard"),
+    ("/fees/concessions/reports", "billing"),
+    ("/fees/concessions/dashboard", "billing"),
     ("/fees/concessions", "billing"),
-    ("/fees/overview", "dashboard"),
-    ("/fees/matrix", "reports"),
-    ("/fees/batch-monthly-matrix", "reports"),
-    ("/fees/month-collection-matrix", "reports"),
-    ("/fees/dimension-analytics", "reports"),
-    ("/fees/student-monthly-pivot", "reports"),
-    ("/fees/former-students-recovery", "reports"),
+    ("/fees/overview", "billing"),
+    ("/fees/matrix", "billing"),
+    ("/fees/batch-monthly-matrix", "billing"),
+    ("/fees/month-collection-matrix", "billing"),
+    ("/fees/dimension-analytics", "billing"),
+    ("/fees/student-monthly-pivot", "billing"),
+    ("/fees/former-students-recovery", "billing"),
     ("/fees", "billing"),
     ("/payments", "accounting"),
-    ("/finance/budgets/overview", "dashboard"),
-    ("/finance/budgets", "reports"),
-    ("/finance/forecasts", "reports"),
+    ("/finance/budgets/overview", "accounting"),
+    ("/finance/budgets", "accounting"),
+    ("/finance/forecasts", "accounting"),
     ("/finance", "accounting"),
     ("/teacher-payroll", "payroll"),
     ("/examinations", "examinations"),
@@ -166,13 +172,14 @@ _ROUTE_MODULES = (
     ("/codex", "developer_tools"),
     ("/training", "training"),
 )
+_CANONICAL_LICENSE_MODULES = tuple(dict.fromkeys(["core", *[mod for _, mod in _ROUTE_MODULES]]))
 _DEFAULT_EVALUATION_POLICY = {
     "allow_dashboard": True,
     "allow_read_only_records": True,
     "allow_reports": True,
     "allow_backups": True,
     "allow_exports": True,
-    "locked_modules": ["billing", "inventory_transactions", "accounting", "payroll"],
+    "locked_modules": ["billing", "accounting", "payroll"],
 }
 
 
@@ -478,6 +485,84 @@ async def _claim_refresh_attempt(db: AsyncSession, institution_id: int, now: dat
     return True
 
 
+async def _collect_non_pii_health_snapshot(
+    db: AsyncSession,
+    institution_id: int,
+    expires_at: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Collect aggregate non-PII campus health telemetry for proactive backup & version alerts."""
+    active_branches = 1
+    try:
+        cnt = await db.scalar(
+            select(func.count(InstitutionBranch.id)).where(
+                InstitutionBranch.institution_id == institution_id,
+                InstitutionBranch.is_active.is_(True),
+            )
+        )
+        if isinstance(cnt, int) and cnt >= 1:
+            active_branches = cnt
+    except Exception:
+        pass
+
+    last_backup_at: Optional[str] = None
+    vault_age_hours: Optional[int] = None
+    try:
+        hk_setting = await _get_setting(db, institution_id, "housekeeping.policy")
+        if hk_setting and hk_setting.value:
+            hk_json = json.loads(hk_setting.value)
+            raw_date = hk_json.get("last_backup_date") if isinstance(hk_json, dict) else None
+            if isinstance(raw_date, str) and raw_date.strip():
+                last_backup_at = raw_date.strip()
+                dt = datetime.fromisoformat(last_backup_at.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                age_sec = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds())
+                vault_age_hours = int(age_sec // 3600)
+    except Exception:
+        pass
+
+    return {
+        "app_version": settings.VERSION,
+        "runtime_target": settings.runtime_target,
+        "active_branches": active_branches,
+        "last_backup_at": last_backup_at,
+        "vault_age_hours": vault_age_hours,
+        "expires_at": expires_at,
+    }
+
+
+async def _dispatch_prathamone_health_ping(
+    db: AsyncSession,
+    institution_id: int,
+    installation_id: str,
+    health_snapshot: Dict[str, Any],
+) -> None:
+    """Best-effort non-PII heartbeat to prathamone.com Institute Portal when configured."""
+    ping_url = (getattr(settings, "PRATHAMONE_HEALTH_PING_URL", "") or "").strip()
+    if not ping_url:
+        return
+    try:
+        serial_setting = await _get_setting(db, institution_id, _SETTING_SERIAL_NUMBER)
+        serial_key = (serial_setting.value if serial_setting else "") or ""
+        if len(serial_key.strip()) < 16:
+            return
+        async with httpx.AsyncClient(timeout=httpx.Timeout(4.0, connect=2.5)) as client:
+            await client.post(
+                ping_url,
+                json={
+                    "serialKey": serial_key.strip(),
+                    "machineId": installation_id,
+                    "appVersion": health_snapshot.get("app_version"),
+                    "runtimeTarget": health_snapshot.get("runtime_target"),
+                    "activeBranches": health_snapshot.get("active_branches"),
+                    "vaultAgeHours": health_snapshot.get("vault_age_hours"),
+                    "expiresAt": health_snapshot.get("expires_at"),
+                },
+            )
+    except Exception:
+        logger.debug("Optional PrathamOne portal health ping skipped for institution_id=%s", institution_id)
+
+
 async def _refresh_license_if_due(
     db: AsyncSession,
     institution_id: int,
@@ -532,6 +617,11 @@ async def _refresh_license_if_due(
         timestamp,
         nonce,
     )
+    health_snapshot = await _collect_non_pii_health_snapshot(
+        db,
+        institution_id,
+        expires_at=payload.get("expires_at") if isinstance(payload, dict) else None,
+    )
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
             response = await client.post(
@@ -544,6 +634,7 @@ async def _refresh_license_if_due(
                     "timestamp": timestamp,
                     "nonce": nonce,
                     "signature": signature,
+                    "health_snapshot": health_snapshot,
                 },
             )
     except httpx.RequestError as exc:
@@ -585,6 +676,7 @@ async def _refresh_license_if_due(
         "Signed license snapshot verified using the configured public key.",
     )
     await db.commit()
+    await _dispatch_prathamone_health_ping(db, institution_id, installation_id, health_snapshot)
     return "refreshed"
 
 
@@ -762,7 +854,19 @@ async def _load_license_context(
         }
 
 
-def _module_for_path(path: str) -> str | None:
+def _is_core_safe_read(path: str, method: str | None) -> bool:
+    """Return True when the request is a read-only shell/boot lookup required on all tiers."""
+    if (method or "").upper() not in {"GET", "HEAD"}:
+        return False
+    return any(
+        path == f"/api/v1{prefix}" or path.startswith(f"/api/v1{prefix}/")
+        for prefix in _CORE_SAFE_READ_PATHS
+    )
+
+
+def _module_for_path(path: str, method: str | None = None) -> str | None:
+    if _is_core_safe_read(path, method):
+        return "core"
     for prefix, module in _ROUTE_MODULES:
         if path == f"/api/v1{prefix}" or path.startswith(f"/api/v1{prefix}/"):
             return module
@@ -773,22 +877,97 @@ def _is_license_exempt_telemetry_path(path: str) -> bool:
     return path == "/api/v1/navigation" or path.startswith("/api/v1/navigation/")
 
 
-def _resolve_license_module(path: str) -> str | None:
+def _resolve_license_module(path: str, method: str | None = None) -> str | None:
     if path == "/api/v1/license" or path.startswith("/api/v1/license/"):
         return None
     if _is_license_exempt_telemetry_path(path):
         return None
-    module = _module_for_path(path)
+    module = _module_for_path(path, method)
     if module is None:
         raise HTTPException(status_code=423, detail="A license module policy is not configured for this API route.")
     return module
 
 
-def _enforce_module_entitlement(path: str, entitlements: dict) -> str | None:
-    module = _resolve_license_module(path)
-    if module and entitlements.get(f"module.{module}") is False:
+def is_module_entitled(module: str | None, entitlements: dict[str, Any] | None) -> bool:
+    """Evaluate module access supporting both legacy opt-out and allowlist module policies."""
+    if not module or module == "core":
+        return True
+    ent = entitlements if isinstance(entitlements, dict) else {}
+    policy = str(ent.get("module_policy") or "").strip().lower()
+    flag = ent.get(f"module.{module}")
+    if policy == "allowlist":
+        return flag is True
+    return flag is not False
+
+
+def resolve_module_lists(
+    entitlements: dict[str, Any] | None,
+    *,
+    mode: str = "active",
+    evaluation_policy: dict[str, Any] | None = None,
+    company_binding: str | None = None,
+) -> tuple[list[str], list[str]]:
+    """Compute canonical active and locked license module lists consistently for API and UI."""
+    if company_binding == "TRAINING" or mode == "trial":
+        return list(_CANONICAL_LICENSE_MODULES), []
+
+    ent = entitlements if isinstance(entitlements, dict) else {}
+    policy = evaluation_policy if isinstance(evaluation_policy, dict) else _DEFAULT_EVALUATION_POLICY
+    eval_locked = set(policy.get("locked_modules", [])) if mode in {"evaluation", "unactivated", "invalid"} else set()
+
+    active: list[str] = []
+    locked: list[str] = []
+    for mod in _CANONICAL_LICENSE_MODULES:
+        if mod != "core" and (not is_module_entitled(mod, ent) or mod in eval_locked):
+            locked.append(mod)
+        else:
+            active.append(mod)
+    return active, locked
+
+
+def is_lease_module_allowed(claims: dict[str, Any] | None, module: str) -> bool:
+    """Check whether verified request lease claims permit access to a given module."""
+    if not claims or not module or module == "core":
+        return True
+    locked = claims.get("locked_modules")
+    if isinstance(locked, list) and module in locked:
+        return False
+    active = claims.get("active_modules")
+    if isinstance(active, list) and active:
+        return "all" in active or module in active
+    return True
+
+
+def _enforce_module_entitlement(path: str, entitlements: dict, method: str | None = None) -> str | None:
+    module = _resolve_license_module(path, method)
+    if module and not is_module_entitled(module, entitlements):
         raise HTTPException(status_code=423, detail=f"The {module} module is not included in this license.")
     return module
+
+
+async def enforce_ws_module_access(
+    db: AsyncSession,
+    institution_id: int,
+    data_env: str,
+    module_key: str,
+) -> bool:
+    """Enforce commercial license & module entitlement on WebSocket handshakes outside api_router."""
+    if data_env == "TRAINING":
+        return True
+    institution = await db.get(Institution, institution_id)
+    if not institution:
+        return False
+    context = await _load_license_context(db, institution_id, institution.code)
+    mode = context.get("mode", "unactivated")
+    payload = context.get("payload")
+    entitlements = payload.get("entitlements", {}) if payload else {}
+    if not is_module_entitled(module_key, entitlements):
+        return False
+    if mode in {"trial", "active", "grace"}:
+        return True
+    policy = payload.get("evaluation_policy") if payload else _DEFAULT_EVALUATION_POLICY
+    eval_locked = set(policy.get("locked_modules", [])) if isinstance(policy, dict) else set()
+    return module_key not in eval_locked
 
 
 _FEE_ANALYTICS_REPORT_PATHS = (
@@ -915,6 +1094,12 @@ async def enforce_license_request(
     # Rollout metadata must never bypass entitlement checks on customer installations.
     payload = context["payload"]
     entitlements = payload.get("entitlements", {}) if payload else {}
+    eval_policy = payload.get("evaluation_policy") if payload else _DEFAULT_EVALUATION_POLICY
+    active_modules, resolved_locked_modules = resolve_module_lists(
+        entitlements,
+        mode=context["mode"],
+        evaluation_policy=eval_policy if isinstance(eval_policy, dict) else _DEFAULT_EVALUATION_POLICY,
+    )
 
     # Bind tamper-proof verified Ed25519 lease claims to in-memory request state
     if payload:
@@ -923,11 +1108,8 @@ async def enforce_license_request(
             "max_students": entitlements.get("max_students"),
             "max_staff": entitlements.get("max_staff"),
             "seats": entitlements.get("seats"),
-            "active_modules": [
-                k.replace("module.", "")
-                for k, v in entitlements.items()
-                if k.startswith("module.") and v is True
-            ],
+            "active_modules": active_modules,
+            "locked_modules": resolved_locked_modules,
             "installation_id": payload.get("installation_id"),
             "expires_at": payload.get("expires_at"),
             "mode": context["mode"],
@@ -941,7 +1123,8 @@ async def enforce_license_request(
             "max_students": None,
             "max_staff": None,
             "seats": None,
-            "active_modules": [],
+            "active_modules": active_modules,
+            "locked_modules": resolved_locked_modules,
             "installation_id": context.get("installation_id"),
             "expires_at": None,
             "mode": context.get("mode", "unactivated"),
@@ -950,7 +1133,7 @@ async def enforce_license_request(
             "serial_number": None,
         }
 
-    module = _enforce_module_entitlement(request.url.path, entitlements)
+    module = _enforce_module_entitlement(request.url.path, entitlements, request.method)
     if context["mode"] == "trial":
         trial_info = context.get("trial") or {}
         request.state.verified_lease_claims = {
@@ -959,6 +1142,7 @@ async def enforce_license_request(
             "max_staff": TRIAL_MAX_STAFF,
             "seats": TRIAL_SEATS,
             "active_modules": ["all"],
+            "locked_modules": [],
             "installation_id": context.get("installation_id"),
             "expires_at": trial_info.get("expires_at"),
             "mode": "trial",
@@ -1011,12 +1195,21 @@ async def get_license_status(
     serial_setting = await _get_setting(db, institution_id, _SETTING_SERIAL_NUMBER)
     registered_email_setting = await _get_setting(db, institution_id, _SETTING_REGISTERED_EMAIL)
     current_hw_fingerprint = get_machine_hardware_fingerprint()
+    status_entitlements = payload.get("entitlements", {}) if payload else {}
+    status_eval_policy = payload.get("evaluation_policy") if payload else _DEFAULT_EVALUATION_POLICY
+    active_modules, locked_modules = resolve_module_lists(
+        status_entitlements,
+        mode=context["mode"],
+        evaluation_policy=status_eval_policy if isinstance(status_eval_policy, dict) else _DEFAULT_EVALUATION_POLICY,
+    )
     return {
         "product": settings.PRODUCT_NAME,
         "mode": context["mode"],
         "rollout_stage": context["rollout_stage"],
         "document_id": payload.get("document_id") if payload else None,
         **_license_certificate_fields(payload),
+        "active_modules": active_modules,
+        "locked_modules": locked_modules,
         "serial_number": payload.get("serial_number") if payload else (serial_setting.value if serial_setting else None),
         "registered_email": registered_email_setting.value if registered_email_setting else None,
         "license_model": payload.get("license_model") if payload else ("offline_trial_30d" if is_trial else None),

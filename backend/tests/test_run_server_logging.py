@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-26
-#  * @updated     2026-11-30
+#  * @updated     2026-12-03
 #  *
 #  * @description Unit tests validating standalone backend rotating logging (5 MB x 5), stdio redirection, Uvicorn dictConfig, and stray root log consolidation.
 #  */
@@ -19,6 +19,8 @@
 import logging
 import sys
 from pathlib import Path
+
+import pytest
 
 import run_server
 
@@ -474,4 +476,124 @@ def test_resolve_app_version_metadata_does_not_freeze_stale_database_url(tmp_pat
     ver, _ = run_server._resolve_app_version_metadata()
     assert ver
     assert "app.core.config" not in sys.modules
+
+
+def test_alembic_script_info_and_bootstrap_health_fallback_on_exception(tmp_path, monkeypatch):
+    """Ensure _get_alembic_script_info & _get_bootstrap_health_payload return safe JSON fallback on errors."""
+    monkeypatch.setattr(run_server, "_BOOTSTRAP_HEALTH_CACHE", {})
+    fake_backend = tmp_path / "backend"
+    fake_backend.mkdir(parents=True, exist_ok=True)
+    (fake_backend / "alembic.ini").write_text("[alembic]\nscript_location = alembic\n", encoding="utf-8")
+
+    import alembic.script
+
+    def _raise_partial_import(_cfg):
+        raise AttributeError("partially initialized module 'sqlalchemy.sql.roles' has no attribute 'StatementRole'")
+
+    monkeypatch.setattr(alembic.script.ScriptDirectory, "from_config", _raise_partial_import)
+    heads, known, ordered = run_server._get_alembic_script_info(fake_backend)
+    assert (heads, known, ordered) == ([], set(), [])
+
+    payload = run_server._get_bootstrap_health_payload(fake_backend)
+    assert payload["status"] == "warming_up"
+    assert payload["product"] == "PrathamOne EduOS"
+    assert payload["alembic_head"] == "unknown"
+    # Transient warming_up fallback must not poison cache
+    assert str(fake_backend) not in run_server._BOOTSTRAP_HEALTH_CACHE
+
+    # Outer guard when _get_alembic_script_info raises unexpectedly
+    def _boom(_dir):
+        raise RuntimeError("Unexpected alembic failure")
+
+    monkeypatch.setattr(run_server, "_get_alembic_script_info", _boom)
+    outer_payload = run_server._get_bootstrap_health_payload(fake_backend)
+    assert outer_payload["status"] == "warming_up"
+    assert outer_payload["product"] == "PrathamOne EduOS"
+    assert outer_payload["alembic_head"] == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_background_import_and_bootstrap_health_returns_200(monkeypatch):
+    """Simulate lifespan.startup background app.main import racing with /health requests."""
+    import asyncio
+    import types
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    prewarm_calls: list[str] = []
+    real_prewarm = run_server._prewarm_sqlalchemy_and_alembic
+
+    def _spy_prewarm():
+        real_prewarm()
+        prewarm_calls.append("prewarmed")
+
+    monkeypatch.setattr(run_server, "_prewarm_sqlalchemy_and_alembic", _spy_prewarm)
+    monkeypatch.setattr(run_server, "_BOOTSTRAP_HEALTH_CACHE", {})
+
+    # Provide a synthetic app.main so _background_import exercises concurrent import + startup cleanly
+    import app as _app_pkg
+
+    dummy_app = FastAPI(title="Dummy Real App")
+
+    @dummy_app.get("/health")
+    async def _dummy_health():
+        return {"status": "healthy", "product": "PrathamOne EduOS"}
+    dummy_mod = types.ModuleType("app.main")
+    dummy_mod.app = dummy_app
+    orig_main = sys.modules.get("app.main")
+
+    # Slow down _get_alembic_script_info slightly on first hit to force overlap with worker thread
+    real_alembic_info = run_server._get_alembic_script_info
+    import time as _time
+
+    def _slow_alembic_info(bdir):
+        _time.sleep(0.05)
+        return real_alembic_info(bdir)
+
+    monkeypatch.setattr(run_server, "_get_alembic_script_info", _slow_alembic_info)
+
+    progressive_app = run_server._create_progressive_asgi_app()
+    assert len(prewarm_calls) == 1
+    for mod_name in (
+        "sqlalchemy",
+        "sqlalchemy.orm",
+        "sqlalchemy.ext.asyncio",
+        "sqlalchemy.sql.base",
+        "alembic.config",
+        "alembic.script",
+    ):
+        assert mod_name in sys.modules
+
+    # Exercise lifespan startup (which launches _background_import) concurrently with /health calls
+    in_q: asyncio.Queue = asyncio.Queue()
+    out_q: asyncio.Queue = asyncio.Queue()
+
+    sys.modules["app.main"] = dummy_mod
+    await in_q.put({"type": "lifespan.startup"})
+    lifespan_task = asyncio.create_task(
+        progressive_app({"type": "lifespan"}, in_q.get, out_q.put)
+    )
+    startup_msg = await asyncio.wait_for(out_q.get(), timeout=5.0)
+    assert startup_msg["type"] == "lifespan.startup.complete"
+    assert len(prewarm_calls) == 2
+
+    try:
+        transport = ASGITransport(app=progressive_app, client=("127.0.0.1", 50001))
+        async with AsyncClient(transport=transport, base_url="http://127.0.0.1:2026") as client:
+            responses = await asyncio.gather(*(client.get("/health") for _ in range(8)))
+            for resp in responses:
+                assert resp.status_code == 200
+                body = resp.json()
+                assert body["product"] == "PrathamOne EduOS"
+                assert body["status"] in ("healthy", "warming_up")
+    finally:
+        await in_q.put({"type": "lifespan.shutdown"})
+        shutdown_msg = await asyncio.wait_for(out_q.get(), timeout=5.0)
+        assert shutdown_msg["type"] == "lifespan.shutdown.complete"
+        await asyncio.wait_for(lifespan_task, timeout=5.0)
+        if orig_main is not None:
+            sys.modules["app.main"] = orig_main
+        else:
+            sys.modules.pop("app.main", None)
+        _ = _app_pkg
 

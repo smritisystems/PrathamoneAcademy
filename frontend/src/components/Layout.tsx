@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-30
+ * @updated     2026-12-03
  *
  * @description Master application shell component providing header navigation, collapsible sidebar, and main view outlet.
  */
@@ -45,6 +45,9 @@ import EnvironmentSwitchModal from './common/EnvironmentSwitchModal'
 import ContextualHelpButton from './common/ContextualHelpButton'
 import NepRoadmapModal from './common/NepRoadmapModal'
 import { BottomBarDrawer } from './common/BottomBarDrawer'
+import { ErrorScreen } from './ErrorScreen'
+import { findModuleByPath, getPathLicenseModuleKey, isLicenseModuleEnabled } from '../config/modules'
+import { generateErrorReferenceId } from '../utils/errorTaxonomy'
 import { FlaskConical, ShieldCheck } from 'lucide-react'
 
 // Fallback authoritative academic sessions ensuring zero blank dropdown states
@@ -457,7 +460,32 @@ export default function Layout() {
             }`}
         >
           <RouteErrorBoundary>
-            <Outlet />
+            {(() => {
+              const pathLicenseKey = getPathLicenseModuleKey(location.pathname)
+              const isUnlocked = isLicenseModuleEnabled(licenseStatus, pathLicenseKey, isTrainingMode)
+              if (!isUnlocked && pathLicenseKey) {
+                const modMeta = findModuleByPath(location.pathname)
+                const modLabel = modMeta?.label || pathLicenseKey.replace(/_/g, ' ')
+                return (
+                  <ErrorScreen
+                    category="MODULE_LOCKED"
+                    isInline
+                    fallbackTitle={`${modLabel} is Locked on Current Plan`}
+                    fallbackMessage={`Your ${licenseStatus?.edition || 'current'} license does not include the ${modLabel} module (${pathLicenseKey}). Upgrade to Professional Institute or activate this add-on pack to unlock it immediately.`}
+                    diagnostics={{
+                      errorId: generateErrorReferenceId(),
+                      category: 'MODULE_LOCKED',
+                      technicalReason: `Module entitlement '${pathLicenseKey}' disabled on ${licenseStatus?.mode || 'active'} license`,
+                      route: location.pathname,
+                      timestamp: new Date().toISOString(),
+                      appVersion: import.meta.env.VITE_APP_VERSION || '1.0.0',
+                      onlineStatus: typeof navigator !== 'undefined' ? navigator.onLine : true,
+                    }}
+                  />
+                )
+              }
+              return <Outlet />
+            })()}
           </RouteErrorBoundary>
         </main>
 

@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-16
-#  * @updated     2026-11-17
+#  * @updated     2026-12-03
 #  *
 #  * @description REST and WebSocket endpoints for Full Hybrid Chat: Staff Rooms, Academic Doubts, and PDF Transcripts
 #  */
@@ -377,6 +377,22 @@ async def chat_websocket_endpoint(
         except Exception:
             pass
         return
+
+    data_env = (websocket.query_params.get("env") or "PRODUCTION").strip().upper()
+    if data_env not in {"PRODUCTION", "TRAINING"}:
+        data_env = "PRODUCTION"
+    from app.api.v1.endpoints.license import enforce_ws_module_access
+    async with AsyncSessionLocal() as session:
+        ws_user = (await session.execute(select(User).where(User.id == user_id, User.is_active == True))).scalar_one_or_none()
+        room = (await session.execute(select(ChatRoom).where(ChatRoom.id == room_id))).scalar_one_or_none()
+        inst_id = room.institution_id if room else (ws_user.institution_id if ws_user else None)
+        if not ws_user or not inst_id or not await enforce_ws_module_access(session, inst_id, data_env, "communication"):
+            try:
+                await websocket.accept()
+                await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="The communication module is not included in this license.")
+            except Exception:
+                pass
+            return
 
     await manager.connect(websocket, room_id)
     try:

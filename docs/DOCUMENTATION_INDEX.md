@@ -5,8 +5,8 @@
 **Version:** 1.0.0  
 **Organization:** Smritisys & AITDL Networks  
 **Product Architect:** Jawahar R Mallah  
-**Last Reindexed:** 2026-12-01 01:24:16<br>
-**Total Indexed Items:** 770<br>
+**Last Reindexed:** 2026-12-02 20:03:40<br>
+**Total Indexed Items:** 784<br>
 
 ---
 
@@ -15,7 +15,7 @@
 | Module # | Module Directory | Registered Documents | Description |
 |---|---|---|---|
 | `00` | [00_PRODUCT_OVERVIEW](#00_product_overview) | **22** | Product Overview & Vision |
-| `01` | [01_ARCHITECTURE](#01_architecture) | **25** | System Architecture & Workflows |
+| `01` | [01_ARCHITECTURE](#01_architecture) | **26** | System Architecture & Workflows |
 | `02` | [02_INSTALLATION_DEPLOYMENT](#02_installation_deployment) | **12** | Installation & Deployment |
 | `03` | [03_ACADEMIC_MANAGEMENT](#03_academic_management) | **40** | Academic Structure & Courses |
 | `04` | [04_STUDENT_MANAGEMENT](#04_student_management) | **21** | Student Directory & Admissions |
@@ -26,7 +26,7 @@
 | `09` | [09_FEES_PAYMENTS](#09_fees_payments) | **58** | Fee Structures, Payments & Receipts |
 | `10` | [10_FINANCE_ACCOUNTING](#10_finance_accounting) | **6** | Finance, Accounting & Ledgers |
 | `11` | [11_REPORTS_EXPORTS](#11_reports_exports) | **19** | Reports, Analytics & Data Grids |
-| `12` | [12_RBAC_SECURITY](#12_rbac_security) | **22** | RBAC, Security & Permissions |
+| `12` | [12_RBAC_SECURITY](#12_rbac_security) | **23** | RBAC, Security & Permissions |
 | `13` | [13_SYSADMIN_SETTINGS](#13_sysadmin_settings) | **21** | Sysadmin Center & System Settings |
 | `14` | [14_PRINTING_DOCUMENTS](#14_printing_documents) | **15** | Document Generation & Print Engine |
 | `15` | [15_INTEGRATIONS](#15_integrations) | **11** | Integrations, Messaging & Importers |
@@ -41,7 +41,7 @@
 | `24` | [24_AI_AGENT_KNOWLEDGE](#24_ai_agent_knowledge) | **1** | AI Agent Governance & Prompts |
 | `25` | [25_BUSINESS_REQUIREMENTS](#25_business_requirements) | **12** | Business Rules & SSOT Policy |
 | `26` | [26_ARCHIVED](#26_archived) | **13** | Archived & Superseded Documents |
-| `assets` | [assets/screenshots](#asset-galleries) | **263** | Verification UI captures, diagrams, attachments |
+| `assets` | [assets/screenshots](#asset-galleries) | **275** | Verification UI captures, diagrams, attachments |
 
 ---
 
@@ -89,6 +89,7 @@
 | **Global Duplicate Table Audit — Forensic Structural Consolidation Review** | `REPORT` | `1.0` | 2026-11-09 | `Approved` | [2026-11-09_ARCHITECTURE_REPORT_GLOBAL-DUPLICATE-TABLE-AUDIT_V1.md](01_ARCHITECTURE/2026-11-09_ARCHITECTURE_REPORT_GLOBAL-DUPLICATE-TABLE-AUDIT_V1.md) | 01_ARCHITECTURE, 03_ACADEMIC_MANAGEMENT, 09_FEES_PAYMENTS, 06_TEACHER_PAYROLL, 16_DATABASE_API |
 | **Global Field Deduplication Audit — Canonical Attributes & Snapshot Governance** | `REPORT` | `1.0` | 2026-11-09 | `Approved` | [2026-11-09_ARCHITECTURE_REPORT_GLOBAL-FIELD-DEDUPLICATION-AUDIT_V1.md](01_ARCHITECTURE/2026-11-09_ARCHITECTURE_REPORT_GLOBAL-FIELD-DEDUPLICATION-AUDIT_V1.md) | 01_ARCHITECTURE, 04_STUDENT_MANAGEMENT, 09_FEES_PAYMENTS, 16_DATABASE_API, 25_BUSINESS_REQUIREMENTS |
 | **Multi-Server Licensing Mirror and CRM Decoupling Architectural Blueprint** | `BLUEPRINT` | `1.0` | 2026-11-16 | `Approved` | [2026-11-16_ARCHITECTURE_TECHNICAL-BLUEPRINT_MULTI-SERVER-LICENSING-MIRROR-AND-CRM-DECOUPLING_V1.md](01_ARCHITECTURE/2026-11-16_ARCHITECTURE_TECHNICAL-BLUEPRINT_MULTI-SERVER-LICENSING-MIRROR-AND-CRM-DECOUPLING_V1.md) | 12_RBAC_SECURITY, 13_SYSADMIN_SETTINGS, 15_INTEGRATIONS, 16_DATABASE_API |
+| **Partner & Customer Management Panel — Deep Research Analysis & Architectural Blueprint** | `BLUEPRINT` | `1.0` | 2026-12-01 | `Proposed` | [2026-12-01_ARCHITECTURE_TECHNICAL-BLUEPRINT_PARTNER-AND-CUSTOMER-MANAGEMENT-PANEL_V1.md](01_ARCHITECTURE/2026-12-01_ARCHITECTURE_TECHNICAL-BLUEPRINT_PARTNER-AND-CUSTOMER-MANAGEMENT-PANEL_V1.md) | 12_RBAC_SECURITY, 13_SYSADMIN_SETTINGS, 15_INTEGRATIONS, 16_DATABASE_API, 20_AUDITS_COMPLIANCE, 25_BUSINESS_REQUIREMENTS |
 | **Planning & Activities — Latency Root Cause Analysis and Performance Remediation** | `AUDIT` | `1.0` | 2026-11-18 | `Approved` | [2026-11-18_ARCHITECTURE_PERFORMANCE-AUDIT_PLANNING-ACTIVITIES-LATENCY-RESOLUTION_V1.md](01_ARCHITECTURE/2026-11-18_ARCHITECTURE_PERFORMANCE-AUDIT_PLANNING-ACTIVITIES-LATENCY-RESOLUTION_V1.md) | 01_ARCHITECTURE, 03_ACADEMIC_MANAGEMENT, 16_DATABASE_API, 17_UI_UX_DESIGN |
 | **Planning & Schedule Integration — Architecture Research and Gap Analysis** | `REPORT` | `1.0` | 2026-11-17 | `Approved` | [2026-11-17_ARCHITECTURE_RESEARCH-REPORT_PLANNING-SCHEDULE-INTEGRATION_V1.md](01_ARCHITECTURE/2026-11-17_ARCHITECTURE_RESEARCH-REPORT_PLANNING-SCHEDULE-INTEGRATION_V1.md) | 03_ACADEMIC_MANAGEMENT, 04_STUDENT_MANAGEMENT, 05_TEACHER_MANAGEMENT, 08_EXAMINATION, 17_UI_UX_DESIGN, 25_BUSINESS_REQUIREMENTS |
 | **PrathamOne AI Video Studio — Virtual Human Presenter Provider Evaluation & Gateway Architecture** | `ARCHITECTURE` | `1.0` | 2026-11-19 | `Approved` | [2026-11-19_ARCHITECTURE_EVALUATION-REPORT_AI-PRESENTER-PROVIDERS_V1.md](01_ARCHITECTURE/2026-11-19_ARCHITECTURE_EVALUATION-REPORT_AI-PRESENTER-PROVIDERS_V1.md) | 00_PRODUCT_OVERVIEW, 17_UI_UX_DESIGN, 16_DATABASE_API |
@@ -373,6 +374,7 @@
 | **User Management Developer Manual** | `SPECIFICATION` | `1.0` | 2026-11-03 | `Approved` | [2026-11-03_RBAC_SECURITY_SPECIFICATION_USERS-DEVELOPER-MANUAL_V1.md](12_RBAC_SECURITY/2026-11-03_RBAC_SECURITY_SPECIFICATION_USERS-DEVELOPER-MANUAL_V1.md) | - |
 | **User Management Module Specification** | `SPECIFICATION` | `1.0` | 2026-11-03 | `Approved` | [2026-11-03_RBAC_SECURITY_SPECIFICATION_USERS-SPECIFICATION_V1.md](12_RBAC_SECURITY/2026-11-03_RBAC_SECURITY_SPECIFICATION_USERS-SPECIFICATION_V1.md) | - |
 | **User Management User Manual** | `SPECIFICATION` | `1.0` | 2026-11-03 | `Approved` | [2026-11-03_RBAC_SECURITY_SPECIFICATION_USERS-USER-MANUAL_V1.md](12_RBAC_SECURITY/2026-11-03_RBAC_SECURITY_SPECIFICATION_USERS-USER-MANUAL_V1.md) | - |
+| **Zero-Plaintext Sealed Database Credential & Vault Hardening Blueprint** | `BLUEPRINT` | `1.0` | 2026-12-02 | `Proposed` | [2026-12-02_12-RBAC-SECURITY_ARCHITECTURE-BLUEPRINT_SEALED-DB-CREDENTIAL-HARDENING_V1.md](12_RBAC_SECURITY/2026-12-02_12-RBAC-SECURITY_ARCHITECTURE-BLUEPRINT_SEALED-DB-CREDENTIAL-HARDENING_V1.md) | 02_INSTALLATION_DEPLOYMENT, 10_FINANCE_ACCOUNTING, 16_DATABASE_API |
 
 
 ### <a id="13_sysadmin_settings"></a>13_SYSADMIN_SETTINGS — Sysadmin Center & System Settings
@@ -786,12 +788,24 @@
 | `PrathamOne_EduOS_20_Modules_Executive_Presentation.pdf` | `assets/commercial` | 912.8 KB | [PrathamOne_EduOS_20_Modules_Executive_Presentation.pdf](assets/commercial/PrathamOne_EduOS_20_Modules_Executive_Presentation.pdf) |
 | `PrathamOne_EduOS_20_Modules_Executive_Presentation.ppsx` | `assets/commercial` | 4426.5 KB | [PrathamOne_EduOS_20_Modules_Executive_Presentation.ppsx](assets/commercial/PrathamOne_EduOS_20_Modules_Executive_Presentation.ppsx) |
 | `PrathamOne_EduOS_20_Modules_Executive_Presentation.pptx` | `assets/commercial` | 3794.7 KB | [PrathamOne_EduOS_20_Modules_Executive_Presentation.pptx](assets/commercial/PrathamOne_EduOS_20_Modules_Executive_Presentation.pptx) |
+| `PrathamOne_EduOS_Channel_Partner_Deck_v1.201.0.pptx` | `assets/commercial` | 171.4 KB | [PrathamOne_EduOS_Channel_Partner_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Channel_Partner_Deck_v1.201.0.pptx) |
+| `PrathamOne_EduOS_Channel_Partner_Policy_v1.201.0.pdf` | `assets/commercial` | 156.9 KB | [PrathamOne_EduOS_Channel_Partner_Policy_v1.201.0.pdf](assets/commercial/PrathamOne_EduOS_Channel_Partner_Policy_v1.201.0.pdf) |
 | `PrathamOne_EduOS_Commercial_One_Pager.html` | `assets/commercial` | 16.7 KB | [PrathamOne_EduOS_Commercial_One_Pager.html](assets/commercial/PrathamOne_EduOS_Commercial_One_Pager.html) |
 | `PrathamOne_EduOS_Commercial_One_Pager.png` | `assets/commercial` | 293.6 KB | [PrathamOne_EduOS_Commercial_One_Pager.png](assets/commercial/PrathamOne_EduOS_Commercial_One_Pager.png) |
+| `PrathamOne_EduOS_Executive_Deck_v1.201.0.pptx` | `assets/commercial` | 399.0 KB | [PrathamOne_EduOS_Executive_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Executive_Deck_v1.201.0.pptx) |
 | `PrathamOne_EduOS_Institute_Operations_and_Data_Control.pdf` | `assets/commercial` | 231.5 KB | [PrathamOne_EduOS_Institute_Operations_and_Data_Control.pdf](assets/commercial/PrathamOne_EduOS_Institute_Operations_and_Data_Control.pdf) |
 | `PrathamOne_EduOS_Institute_Operations_and_Data_Control.pptx` | `assets/commercial` | 340.6 KB | [PrathamOne_EduOS_Institute_Operations_and_Data_Control.pptx](assets/commercial/PrathamOne_EduOS_Institute_Operations_and_Data_Control.pptx) |
+| `PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_Deck_v1.201.0.pptx` | `assets/commercial` | 184.6 KB | [PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_Deck_v1.201.0.pptx) |
+| `PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_v1.201.0.pdf` | `assets/commercial` | 296.8 KB | [PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_v1.201.0.pdf](assets/commercial/PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_v1.201.0.pdf) |
 | `PrathamOne_EduOS_Pitch_Deck.pdf` | `assets/commercial` | 802.8 KB | [PrathamOne_EduOS_Pitch_Deck.pdf](assets/commercial/PrathamOne_EduOS_Pitch_Deck.pdf) |
 | `PrathamOne_EduOS_Pitch_Deck.pptx` | `assets/commercial` | 3725.2 KB | [PrathamOne_EduOS_Pitch_Deck.pptx](assets/commercial/PrathamOne_EduOS_Pitch_Deck.pptx) |
+| `PrathamOne_EduOS_Product_Brochure_v1.201.0.pdf` | `assets/commercial` | 472.5 KB | [PrathamOne_EduOS_Product_Brochure_v1.201.0.pdf](assets/commercial/PrathamOne_EduOS_Product_Brochure_v1.201.0.pdf) |
+| `PrathamOne_EduOS_Security_DPDP_Deck_v1.201.0.pptx` | `assets/commercial` | 385.4 KB | [PrathamOne_EduOS_Security_DPDP_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Security_DPDP_Deck_v1.201.0.pptx) |
+| `PrathamOne_EduOS_Security_DPDP_Whitepaper_v1.201.0.pdf` | `assets/commercial` | 174.6 KB | [PrathamOne_EduOS_Security_DPDP_Whitepaper_v1.201.0.pdf](assets/commercial/PrathamOne_EduOS_Security_DPDP_Whitepaper_v1.201.0.pdf) |
+| `PrathamOne_EduOS_Visual_UI_Tour_Deck_v1.201.0.pptx` | `assets/commercial` | 2124.7 KB | [PrathamOne_EduOS_Visual_UI_Tour_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Visual_UI_Tour_Deck_v1.201.0.pptx) |
+| `PrathamOne_EduOS_Visual_UI_Tour_v1.201.0.pdf` | `assets/commercial` | 5366.0 KB | [PrathamOne_EduOS_Visual_UI_Tour_v1.201.0.pdf](assets/commercial/PrathamOne_EduOS_Visual_UI_Tour_v1.201.0.pdf) |
+| `PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pdf` | `assets/security` | 174.6 KB | [PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pdf](assets/security/PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pdf) |
+| `PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pptx` | `assets/security` | 170.2 KB | [PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pptx](assets/security/PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pptx) |
 | `Slide1.JPG` | `assets/commercial/pitch_deck_slides` | 146.6 KB | [Slide1.JPG](assets/commercial/pitch_deck_slides/Slide1.JPG) |
 | `Slide10.JPG` | `assets/commercial/pitch_deck_slides` | 103.2 KB | [Slide10.JPG](assets/commercial/pitch_deck_slides/Slide10.JPG) |
 | `Slide11.JPG` | `assets/commercial/pitch_deck_slides` | 100.4 KB | [Slide11.JPG](assets/commercial/pitch_deck_slides/Slide11.JPG) |

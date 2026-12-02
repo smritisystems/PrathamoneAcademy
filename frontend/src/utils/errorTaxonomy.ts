@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-05
- * @updated     2026-11-26
+ * @updated     2026-12-03
  *
  * @description Centralized error classification, user-friendly messaging, reference ID generation, and diagnostic logging.
  */
@@ -20,6 +20,7 @@ import { BRANDING_CONFIG } from '../config/branding'
 
 export type ErrorCategory =
   | 'MODULE_LOAD_FAILURE'
+  | 'MODULE_LOCKED'
   | 'INTERNET_DISCONNECTED'
   | 'SERVER_UNAVAILABLE'
   | 'SESSION_EXPIRED'
@@ -32,6 +33,7 @@ export type RecoveryAction =
   | 'refresh_page'
   | 'reload_app'
   | 'login_again'
+  | 'open_licensing'
   | 'go_dashboard'
   | 'contact_support'
 
@@ -41,7 +43,7 @@ export interface UserFacingErrorSpec {
   message: string
   primaryAction: RecoveryAction
   secondaryActions: RecoveryAction[]
-  iconType: 'network' | 'server' | 'session' | 'module' | 'data' | 'update' | 'general'
+  iconType: 'network' | 'server' | 'session' | 'module' | 'locked' | 'data' | 'update' | 'general'
 }
 
 /**
@@ -56,6 +58,14 @@ export const USER_ERROR_SPECS: Record<ErrorCategory, UserFacingErrorSpec> = {
     primaryAction: 'reload_app',
     secondaryActions: ['try_again', 'go_dashboard', 'contact_support'],
     iconType: 'module',
+  },
+  MODULE_LOCKED: {
+    category: 'MODULE_LOCKED',
+    title: 'Module Not Included in Current Plan',
+    message: 'This module requires a higher edition or add-on pack activation. Upgrade or refresh your license key to unlock it.',
+    primaryAction: 'open_licensing',
+    secondaryActions: ['go_dashboard', 'contact_support'],
+    iconType: 'locked',
   },
   INTERNET_DISCONNECTED: {
     category: 'INTERNET_DISCONNECTED',
@@ -166,6 +176,14 @@ export function classifyError(error: unknown): ErrorCategory {
   // 4. HTTP Status classifications
   if (status) {
     if (status === 401) return 'SESSION_EXPIRED'
+    if (status === 423) {
+      const detailText = String(
+        (error as any)?.response?.data?.detail ?? (error as any)?.response?.data?.message ?? msg ?? ''
+      )
+      if (/not included in this license|unavailable in evaluation mode/i.test(detailText)) {
+        return 'MODULE_LOCKED'
+      }
+    }
     if (status === 502 || status === 503 || status === 504) return 'SERVER_UNAVAILABLE'
     if (status >= 400 && status < 500) return 'DATA_LOAD_FAILURE'
     if (status >= 500) return 'SERVER_UNAVAILABLE'

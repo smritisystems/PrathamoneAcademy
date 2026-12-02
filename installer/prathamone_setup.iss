@@ -20,10 +20,10 @@
 #define MyAppName "PrathamOne EduOS"
 #define MyAppDirName "PrathamOneEduOS"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.201.1"
+  #define MyAppVersion "1.201.2"
 #endif
 #ifndef MyAppFileVersion
-  #define MyAppFileVersion "1.201.1.0"
+  #define MyAppFileVersion "1.201.2.0"
 #endif
 #ifndef MyOutputBaseFilename
   #ifdef UseReleasePayload
@@ -168,8 +168,12 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 ; 0. Verify and install Microsoft Edge WebView2 Runtime silently if missing on target machine
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""& {{ [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object System.Net.WebClient).DownloadFile('https://go.microsoft.com/fwlink/p/?LinkId=2124703', '$env:TEMP\MicrosoftEdgeWebview2Setup.exe'); Start-Process -FilePath '$env:TEMP\MicrosoftEdgeWebview2Setup.exe' -ArgumentList '/silent /install' -Wait }}"""; Flags: runhidden; StatusMsg: "Verifying and configuring Microsoft Edge WebView2 Runtime..."; Check: not IsWebView2Installed
 
-; 1. Initialize PrathamOne Data Vault cluster in user-writable data root if data folder doesn't exist
-Filename: "{app}\runtime\datastore\bin\pg_ctl.exe"; Parameters: "init -D ""{code:GetWritableDataRoot}\data"" -o ""-U postgres -A trust --encoding=UTF8 --locale=C --no-instructions"""; WorkingDir: "{app}\runtime\datastore\bin"; Flags: runhidden skipifdoesntexist; StatusMsg: "Initializing local PrathamOne Data Vault..."; Check: NeedsDbInit
+; 1. Initialize encrypted PrathamOne Data Vault in user-writable data root (SCRAM-SHA-256 + DPAPI sealed credentials)
+#ifdef UseReleasePayload
+Filename: "{app}\backend\prathamone_backend.exe"; Parameters: "--seal-vault --data-root ""{code:GetWritableDataRoot}"""; WorkingDir: "{app}\backend"; Flags: runhidden skipifdoesntexist; StatusMsg: "Initializing sealed PrathamOne Data Vault..."; Check: NeedsDbInit
+#else
+Filename: "{app}\python\python.exe"; Parameters: """{app}\backend\run_server.py"" --seal-vault --data-root ""{code:GetWritableDataRoot}"""; WorkingDir: "{app}\backend"; Flags: runhidden skipifdoesntexist; StatusMsg: "Initializing sealed PrathamOne Data Vault..."; Check: NeedsDbInit
+#endif
 
 ; 2. Add Windows Firewall rule for ports 2026, HTTP 80, and HTTPS 443
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""PrathamOne EduOS Local Network"" dir=in action=allow protocol=TCP localport=2026,80,443"; Flags: runhidden; Tasks: firewallrule

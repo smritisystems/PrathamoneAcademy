@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-30
+ * @updated     2026-12-03
  *
  * @description Master TypeScript declarations and interfaces for models, API responses, filters, and state.
  */
@@ -55,6 +55,8 @@ export interface LicenseStatusResponse {
   license_model: string | null
   license_status: string | null
   entitlements: Record<string, unknown> | null
+  active_modules?: string[]
+  locked_modules?: string[]
   verification_url: string | null
   edition: string | null
   expires_at: string | null

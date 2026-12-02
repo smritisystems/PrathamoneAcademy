@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-16
-#  * @updated     2026-11-26
+#  * @updated     2026-12-03
 #  *
 #  * @description Focused signature validation and license-mode tests.
 #  */
@@ -450,6 +450,9 @@ async def test_due_refresh_uses_installation_signature_without_resending_license
     assert request_payloads[0]["activation_identifier"] == "activation-001"
     assert request_payloads[0]["nonce"]
     assert request_payloads[0]["signature"]
+    assert request_payloads[0]["health_snapshot"]["app_version"]
+    assert request_payloads[0]["health_snapshot"]["runtime_target"] in {"desktop", "hosted"}
+    assert request_payloads[0]["health_snapshot"]["active_branches"] >= 1
     assert saved_artifacts[0][0] == "license.artifact"
 
 
@@ -973,4 +976,46 @@ def test_student_create_defaults_admission_date_when_omitted():
         gender="male",
     )
     assert payload.admission_date == date.today()
+
+
+def test_core_boot_reads_stay_unlocked_and_allowlist_gates_optional_modules():
+    # Core safe GET lookups resolve to 'core' even when feature modules are restricted
+    assert license_endpoint._resolve_license_module("/api/v1/institutions", "GET") == "core"
+    assert license_endpoint._resolve_license_module("/api/v1/academic-years", "GET") == "core"
+    assert license_endpoint._resolve_license_module("/api/v1/settings/profile", "GET") == "core"
+    assert license_endpoint._resolve_license_module("/api/v1/users/me", "GET") == "core"
+
+    # Writes to those domains remain governed by their respective modules
+    assert license_endpoint._resolve_license_module("/api/v1/institutions", "POST") == "academic_management"
+    assert license_endpoint._resolve_license_module("/api/v1/academic-years", "POST") == "academic_management"
+
+    starter_entitlements = {
+        "module_policy": "allowlist",
+        "module.core": True,
+        "module.dashboard": True,
+        "module.students": True,
+        "module.billing": True,
+    }
+    # Core boot and allowed modules succeed
+    assert license_endpoint._enforce_module_entitlement("/api/v1/institutions", starter_entitlements, "GET") == "core"
+    assert license_endpoint._enforce_module_entitlement("/api/v1/fees/matrix", starter_entitlements, "GET") == "billing"
+    assert license_endpoint._enforce_module_entitlement("/api/v1/finance/budgets", {"module_policy": "allowlist", "module.accounting": True}, "GET") == "accounting"
+
+    # Unlisted optional modules lock under allowlist policy
+    with pytest.raises(HTTPException) as payroll_denied:
+        license_endpoint._enforce_module_entitlement("/api/v1/teacher-payroll", starter_entitlements, "GET")
+    assert payroll_denied.value.status_code == 423
+    assert "payroll" in payroll_denied.value.detail
+
+    active, locked = license_endpoint.resolve_module_lists(starter_entitlements, mode="active")
+    assert "billing" in active
+    assert "core" in active
+    assert "payroll" in locked
+    assert "eduboard" in locked
+
+    # Legacy opt-out licenses (no module_policy) remain 100% open by default
+    legacy_active, legacy_locked = license_endpoint.resolve_module_lists({"seats": 10}, mode="active")
+    assert legacy_locked == []
+    assert "payroll" in legacy_active
+    assert "eduboard" in legacy_active
 

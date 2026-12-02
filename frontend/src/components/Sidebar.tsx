@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-29
+ * @updated     2026-12-03
  *
  * @description Collapsible multi-state sidebar navigation supporting expanded, icon-rail, and mobile drawer modes.
  */
@@ -22,13 +22,14 @@ import {
   LayoutDashboard, FolderTree, Users, UserPlus, ClipboardList, Award, CreditCard, CalendarDays,
   BookOpen, BarChart2, Shield, LogOut, GraduationCap, ChevronDown, ChevronRight,
   Settings, FileSpreadsheet, PanelLeftClose, PanelLeftOpen, X, EyeOff, Printer, Download,
-  Briefcase, Terminal, MessageSquare, GitBranch, DollarSign, Layers, FlaskConical,
+  Briefcase, Terminal, MessageSquare, GitBranch, DollarSign, Layers, FlaskConical, Lock,
   Search, Sliders, Pin, RotateCcw, Folder, Compass, Star, Eye, Plus, FileCheck, HardDrive, HelpCircle, Presentation, KeyRound, TrendingUp
 } from 'lucide-react'
 import { useAuthStore, isUserSysAdmin, isUserAdmin, hasPermission } from '../store/authStore'
 import { useSidebarStore } from '../store/sidebarStore'
 import { useNavigationStore } from '../store/navigationStore'
-import { CANONICAL_MODULE_REGISTRY, getAuthorizedModules, getModuleById } from '../config/modules'
+import { CANONICAL_MODULE_REGISTRY, getAuthorizedModules, getModuleById, getPathLicenseModuleKey } from '../config/modules'
+import { useLicenseModules } from '../hooks/useLicenseModules'
 import { useBranding, useLiveVersionDisplay } from '../config/branding'
 import { authApi } from '../api/endpoints'
 import { isAppearancePreference, useAppearanceStore } from '../store/appearanceStore'
@@ -504,6 +505,7 @@ const isStaffActive = location.pathname.startsWith('/staff')
     setActiveHybridTab,
   } = useNavigationStore()
 
+  const { isModuleEnabled } = useLicenseModules()
   const authorizedModules = useMemo(() => getAuthorizedModules(user), [user])
   const authorizedDefaultPaths = useMemo(
     () => new Set(authorizedModules.map((m) => m.defaultPath)),
@@ -538,6 +540,7 @@ const isStaffActive = location.pathname.startsWith('/staff')
     if (!to) return null
 
     const isActive = location.pathname === to || (to !== '/dashboard' && location.pathname.startsWith(to))
+    const isLicenseLocked = !isModuleEnabled(getPathLicenseModuleKey(to))
 
     return (
       <div key={itemId} className={`relative group ${isCollapsed ? 'w-full flex justify-center' : ''}`}>
@@ -550,6 +553,8 @@ const isStaffActive = location.pathname.startsWith('/staff')
           } rounded-xl font-medium transition-all focus:outline-none focus:ring-2 focus:ring-primary-500 ${
             isActive
               ? 'text-white shadow-md'
+              : isLicenseLocked
+              ? 'text-slate-500 hover:bg-slate-800/60 hover:text-slate-300'
               : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
           }`}
         >
@@ -557,11 +562,14 @@ const isStaffActive = location.pathname.startsWith('/staff')
           {!isCollapsed && (
             <div className="flex items-center justify-between flex-1 min-w-0">
               <span className="truncate">{label}</span>
-              {badge && (
-                <span className="text-[9px] px-1.5 py-0.2 bg-slate-800 text-slate-400 rounded font-medium truncate ml-1">
-                  {badge}
-                </span>
-              )}
+              <span className="flex items-center gap-1 ml-1 shrink-0">
+                {isLicenseLocked && <Lock className="w-3 h-3 text-amber-400" aria-label="Upgrade required" />}
+                {badge && (
+                  <span className="text-[9px] px-1.5 py-0.2 bg-slate-800 text-slate-400 rounded font-medium truncate">
+                    {badge}
+                  </span>
+                )}
+              </span>
             </div>
           )}
         </NavLink>

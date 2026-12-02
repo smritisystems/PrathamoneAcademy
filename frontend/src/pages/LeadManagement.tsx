@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-07
- * @updated     2026-11-28
+ * @updated     2026-12-03
  *
  * @description Complete Lead Management & CRM workspace featuring KPI metrics, Kanban pipeline,
  */
@@ -37,6 +37,7 @@ import type {
 } from '../types'
 import { useAuthStore, hasPermission, isUserAdmin } from '../store/authStore'
 import { useEditModeStore } from '../store/editModeStore'
+import { useLicenseModules } from '../hooks/useLicenseModules'
 import {
   EditModeBar, LockedButton, LockedIconButton, DeleteConfirmationModal,
   SortableHeader, TableSortSelect, TableSortOption, ContextualHelpButton, ElementHelpTip,
@@ -53,6 +54,8 @@ export default function LeadManagement() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { user } = useAuthStore()
+  const { isModuleEnabled } = useLicenseModules()
+  const allowStaffModule = isModuleEnabled('staff')
 
   // RBAC Permission Gates: Admin/Principal roles align cleanly with backend LEAD_READ/WRITE_ROLES; staff still requires explicit leads:* grants
   const isAdminRole = isUserAdmin(user)
@@ -196,6 +199,7 @@ export default function LeadManagement() {
       const res = await usersApi.list()
       return res.data.items || []
     },
+    enabled: allowStaffModule,
     staleTime: 10 * 60 * 1000,
     placeholderData: (prev) => prev,
   })
@@ -2037,6 +2041,9 @@ function ConvertToAdmissionModal({
   const [concessionRemarks, setConcessionRemarks] = useState<string>('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
+  const { isModuleEnabled: isConvertModEnabled } = useLicenseModules()
+  const allowBillingForConvert = isConvertModEnabled('billing')
+
   const { data: feeStructures = [] } = useQuery({
     queryKey: ['lead-convert-fee-structures', academicYearId, standardId],
     queryFn: async () => {
@@ -2047,7 +2054,7 @@ function ConvertToAdmissionModal({
         return []
       }
     },
-    enabled: isOpen,
+    enabled: isOpen && allowBillingForConvert,
   })
 
   const { data: concessionTypes = [] } = useQuery({
@@ -2060,7 +2067,7 @@ function ConvertToAdmissionModal({
         return []
       }
     },
-    enabled: isOpen,
+    enabled: isOpen && allowBillingForConvert,
   })
 
   const duplicates = lead.potential_duplicate_students || []

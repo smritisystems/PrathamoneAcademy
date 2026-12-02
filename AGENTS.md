@@ -173,12 +173,26 @@ Run `python scripts/manage_headers.py check` before completing your work. It mus
 
 ---
 
-## 6. GATE 1 CYTHON `.pyd` COMPILATION POLICY (RULE 018)
+## 6. RELEASE BUILD & SECURITY GATE GOVERNANCE POLICY (RULE 018)
 
-Whenever **any** new `.py` file is added or modified under `backend/app/` (including `app/core/`, `app/services/`, `app/models/`, `app/api/`, or `app/schemas/`):
-- **NEVER** pass `--skip-gate1` or `--skip-gate2` during Windows release builds.
-- **ALWAYS** run `python build_staging/build_release.py --archive-release` with **full Gate 1 Cython `.pyd` compilation enabled** so new and modified Python modules are compiled into protected `.pyd` binaries and registered inside the embedded SHA-256 runtime integrity manifest (`prathamone_backend.exe`).
-- Also see [CLAUDE.md](file:///f:/PrashantAcademy/CLAUDE.md) and [GEMINI.md](file:///f:/PrashantAcademy/GEMINI.md) for synchronized agent enforcement.
+### Permanent Release Build & Security Gate Policy
+
+1. **Zero `--skip-gate1` or `--skip-gate2` on Release Builds:**
+   - Whenever building a release payload or Windows desktop installer (`build_staging/build_release.py`), **NEVER** pass `--skip-gate1` or `--skip-gate2`.
+   - Always execute the full canonical command:
+     ```bash
+     python build_staging/build_release.py --archive-release
+     ```
+2. **Automatic Gate 1 Trigger on Backend / Entrypoint Changes:**
+   - Any change to `backend/run_server.py`, `backend/app/**/*.py`, `backend/alembic/versions/*.py`, or `installer/src/*.cs` requires full Gate 1 compilation (`.pyd` protection for `app/core/` & `app/services/` + native C# launcher recompilation) and Gate 2 integrity manifest regeneration (`_EXPECTED_PYD_MANIFEST` embedded in `prathamone_backend.exe` + `integrity_manifest.json`) before packaging the installer.
+3. **Pre-Build Mandatory Verification Checklist (Agent Must Run Automatically Before Packaging):**
+   - Run `python scripts/manage_headers.py check` (must report 100% pass).
+   - Run `python tools/docs_manager.py validate` (0 errors).
+   - Run `python installer/verify_release_policy.py --strict` (0 policy gaps).
+   - Verify `alembic heads` has a single linear head and matches `system_version_history` expectations.
+4. **Post-Build Smoke Gate:**
+   - Verify that the generated `build_staging/release_payload` contains freshly compiled `.pyd` binaries matching the current `VERSION` and valid Gate 2 integrity manifests (`python installer/verify_release_policy.py --strict --post-build` and Gate 4 `verify_build.py`) before marking any release ready for installation.
+5. Also see [CLAUDE.md](file:///f:/PrashantAcademy/CLAUDE.md) and [GEMINI.md](file:///f:/PrashantAcademy/GEMINI.md) for synchronized agent enforcement.
 
 
 

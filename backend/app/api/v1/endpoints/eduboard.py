@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-12
-#  * @updated     2026-11-19
+#  * @updated     2026-12-03
 #  *
 #  * @description FastAPI REST router exposing /api/v1/eduboard endpoints for interactive teaching boards, autosave/concurrency sync, PDF attachments & export, revisions, analytics, and read-only Student Portal access.
 #  */
@@ -764,6 +764,9 @@ async def _authenticate_eduboard_ws(
             current_user=user,
             db=db,
         )
+        from app.api.v1.endpoints.license import enforce_ws_module_access
+        if not await enforce_ws_module_access(db, resolved_inst_id, data_env, "eduboard"):
+            return None
         is_demo = data_env == "TRAINING"
         try:
             board = await EduBoardService.get_board_or_404(db, board_id, resolved_inst_id, is_demo=is_demo)

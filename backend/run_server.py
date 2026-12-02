@@ -12,7 +12,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-25
-#  * @updated     2026-11-30
+#  * @updated     2026-12-03
 #  *
 #  * @description Standalone Windows backend entrypoint compiled with Nuitka.
 #  */
@@ -646,13 +646,22 @@ def configure_local_domains(root_dir: Path, backend_port: int = 2026) -> None:
             pass
 
 
-def _ensure_env_file(root_dir: Path, db_port: int, db_password: str, institute_name: str = "", data_root: Optional[Path] = None) -> Path:
+def _ensure_env_file(
+    root_dir: Path,
+    db_port: int,
+    db_password: str,
+    institute_name: str = "",
+    data_root: Optional[Path] = None,
+    seal_credentials: bool = False,
+) -> Path:
+    """Create or synchronize <dataRoot>/.env, stripping plaintext DB/JWT secrets when vault.dpapi is sealed."""
+    from app.core.vault_secrets import scrub_env_secrets
+
     effective_root = data_root or root_dir
     env_path = effective_root / ".env"
     env_example = root_dir / ".env.example"
 
     if env_path.exists():
-        # Keep existing <dataRoot>\.env intact as SSOT, but synchronize active embedded pg_port if drifted
         try:
             existing_lines = env_path.read_text(encoding="utf-8").splitlines()
             expected_url = f"postgresql+asyncpg://postgres:{db_password}@127.0.0.1:{db_port}/prashant_academy"
@@ -669,21 +678,49 @@ def _ensure_env_file(root_dir: Path, db_port: int, db_password: str, institute_n
                     updated_lines.append(target_line)
                 elif line.startswith("DATABASE_URL="):
                     saw_url = True
+                    if seal_credentials:
+                        changed = True
+                        continue
                     if line != f"DATABASE_URL={expected_url}":
                         changed = True
                     updated_lines.append(f"DATABASE_URL={expected_url}")
+                elif seal_credentials and line.split("=", 1)[0].strip() in {
+                    "POSTGRES_USER",
+                    "POSTGRES_PASSWORD",
+                    "ADMIN_DATABASE_URL",
+                    "DB_APP_USER",
+                    "DB_APP_PASSWORD",
+                    "SECRET_KEY",
+                }:
+                    changed = True
+                    continue
                 else:
                     updated_lines.append(line)
             if not saw_port:
                 updated_lines.append(f"POSTGRES_PORT={db_port}")
                 changed = True
-            if not saw_url:
+            if not saw_url and not seal_credentials:
                 updated_lines.append(f"DATABASE_URL={expected_url}")
                 changed = True
             if changed:
                 env_path.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
+            if seal_credentials:
+                scrub_env_secrets(env_path)
         except Exception:
             pass
+        return env_path
+
+    if seal_credentials:
+        slug = "".join(c.lower() for c in institute_name if c.isalnum()) or "prathamone"
+        lines = [
+            "POSTGRES_DB=prashant_academy",
+            f"POSTGRES_PORT={db_port}",
+            f'INSTITUTE_NAME="{institute_name}"',
+            f'INSTITUTE_SLUG="{slug}"',
+        ]
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        scrub_env_secrets(env_path)
         return env_path
 
     if not env_example.exists():
@@ -723,6 +760,245 @@ def _ensure_env_file(root_dir: Path, db_port: int, db_password: str, institute_n
     env_path.parent.mkdir(parents=True, exist_ok=True)
     env_path.write_text(content, encoding="utf-8")
     return env_path
+
+
+def _resolve_vault_or_env_db_url(
+    data_root: Path,
+    pg_port: int,
+    env_vars: Optional[dict[str, str]] = None,
+    prefer_admin: bool = False,
+) -> str:
+    """Resolve active DB connection URL from sealed vault.dpapi first, falling back to env_vars/defaults."""
+    from app.core.vault_secrets import APP_DB_ROLE, unseal_secrets
+
+    sealed = unseal_secrets(data_root)
+    if sealed:
+        user = "postgres" if prefer_admin else (sealed.get("DB_APP_USER") or APP_DB_ROLE)
+        pw = sealed.get("POSTGRES_PASSWORD") if prefer_admin else (sealed.get("DB_APP_PASSWORD") or sealed.get("POSTGRES_PASSWORD"))
+        db_name = sealed.get("POSTGRES_DB") or "prashant_academy"
+        if user and pw:
+            return f"postgresql+asyncpg://{user}:{pw}@127.0.0.1:{pg_port}/{db_name}"
+        key = "ADMIN_DATABASE_URL" if prefer_admin else "DATABASE_URL"
+        if sealed.get(key):
+            return sealed[key]
+
+    merged_env = env_vars or {}
+    explicit = (merged_env.get("DATABASE_URL") or os.environ.get("DATABASE_URL") or "").strip()
+    if explicit:
+        return explicit
+    db_pw = merged_env.get("POSTGRES_PASSWORD") or os.environ.get("POSTGRES_PASSWORD") or "postgres"
+    return f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{pg_port}/prashant_academy"
+
+
+def _write_scram_pg_hba(data_dir: Path) -> None:
+    """Rewrite pg_hba.conf and postgresql.conf to enforce SCRAM-SHA-256 on loopback only."""
+    pg_hba = data_dir / "pg_hba.conf"
+    if pg_hba.parent.is_dir():
+        pg_hba.write_text(
+            "# PrathamOne EduOS Hardened Local Data Vault Access (SCRAM-SHA-256 Only)\n"
+            "host    all             all             127.0.0.1/32            scram-sha-256\n"
+            "host    all             all             ::1/128                 scram-sha-256\n",
+            encoding="utf-8",
+        )
+    pg_conf = data_dir / "postgresql.conf"
+    if pg_conf.is_file():
+        conf_txt = pg_conf.read_text(encoding="utf-8", errors="ignore")
+        additions = []
+        if "password_encryption = 'scram-sha-256'" not in conf_txt:
+            additions.append("password_encryption = 'scram-sha-256'")
+        if "listen_addresses = '127.0.0.1'" not in conf_txt:
+            additions.append("listen_addresses = '127.0.0.1'")
+        if additions:
+            pg_conf.write_text(conf_txt.rstrip() + "\n" + "\n".join(additions) + "\n", encoding="utf-8")
+
+
+async def _apply_postgres_scram_and_roles(
+    pg_port: int,
+    legacy_pw: str,
+    bundle: dict[str, str],
+) -> bool:
+    """Ensure SCRAM passwords, restricted prathamone_app role ownership, and verified login before sealing pg_hba."""
+    import asyncpg
+
+    pg_admin_pw = bundle["POSTGRES_PASSWORD"]
+    app_user = bundle["DB_APP_USER"]
+    app_pw = bundle["DB_APP_PASSWORD"]
+    db_name = bundle.get("POSTGRES_DB") or "prashant_academy"
+
+    candidates = []
+    for cand in (pg_admin_pw, legacy_pw, "postgres", ""):
+        if cand not in candidates:
+            candidates.append(cand)
+
+    conn = None
+    for cand_pw in candidates:
+        try:
+            conn = await asyncpg.connect(
+                user="postgres",
+                password=cand_pw,
+                host="127.0.0.1",
+                port=pg_port,
+                database="postgres",
+                timeout=6.0,
+            )
+            break
+        except Exception:
+            conn = None
+    if conn is None:
+        return False
+
+    try:
+        esc_admin_pw = pg_admin_pw.replace("'", "''")
+        esc_app_pw = app_pw.replace("'", "''")
+        await conn.execute("SET password_encryption = 'scram-sha-256'")
+        await conn.execute(f"ALTER USER postgres WITH PASSWORD '{esc_admin_pw}'")
+        role_exists = await conn.fetchval("SELECT 1 FROM pg_roles WHERE rolname = $1", app_user)
+        if role_exists:
+            await conn.execute(
+                f'ALTER ROLE "{app_user}" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD \'{esc_app_pw}\''
+            )
+        else:
+            await conn.execute(
+                f'CREATE ROLE "{app_user}" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD \'{esc_app_pw}\''
+            )
+        db_exists = await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", db_name)
+        if not db_exists:
+            await conn.execute(f'CREATE DATABASE "{db_name}" OWNER "{app_user}" ENCODING "UTF8"')
+        else:
+            await conn.execute(f'ALTER DATABASE "{db_name}" OWNER TO "{app_user}"')
+    finally:
+        await conn.close()
+
+    # Grant full schema/table/sequence ownership inside target DB cleanly without touching system catalogs
+    db_conn = await asyncpg.connect(
+        user="postgres",
+        password=pg_admin_pw,
+        host="127.0.0.1",
+        port=pg_port,
+        database=db_name,
+        timeout=8.0,
+    )
+    try:
+        await db_conn.execute(f'ALTER SCHEMA public OWNER TO "{app_user}"')
+        await db_conn.execute(f'GRANT ALL ON SCHEMA public TO "{app_user}"')
+        await db_conn.execute(f'GRANT ALL PRIVILEGES ON DATABASE "{db_name}" TO "{app_user}"')
+        await db_conn.execute(f'GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO "{app_user}"')
+        await db_conn.execute(f'GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO "{app_user}"')
+        await db_conn.execute(f'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO "{app_user}"')
+        await db_conn.execute(f'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO "{app_user}"')
+        await db_conn.execute(
+            f"""
+            DO $$
+            DECLARE r RECORD;
+            BEGIN
+                FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+                    EXECUTE format('ALTER TABLE public.%I OWNER TO "{app_user}"', r.tablename);
+                END LOOP;
+                FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' LOOP
+                    EXECUTE format('ALTER SEQUENCE public.%I OWNER TO "{app_user}"', r.sequencename);
+                END LOOP;
+            END $$;
+            """
+        )
+    finally:
+        await db_conn.close()
+
+    # Verify the restricted runtime role can authenticate before enforcing SCRAM in pg_hba.conf
+    verify_conn = await asyncpg.connect(
+        user=app_user,
+        password=app_pw,
+        host="127.0.0.1",
+        port=pg_port,
+        database=db_name,
+        timeout=6.0,
+    )
+    await verify_conn.close()
+    return True
+
+
+def _ensure_sealed_vault_and_harden_pg(
+    effective_root: Path,
+    data_dir: Path,
+    pg_port: int,
+    pg_ctl: Path,
+    logs_dir: Path,
+    institute_name: str = "",
+) -> Optional[dict[str, str]]:
+    """Seal DPAPI credentials, provision SCRAM roles, rewrite pg_hba.conf, and scrub plaintext .env."""
+    from app.core.vault_secrets import (
+        generate_db_credential_bundle,
+        is_dpapi_supported,
+        scrub_env_secrets,
+        seal_secrets,
+        unseal_secrets,
+    )
+
+    if not is_dpapi_supported():
+        return None
+
+    env_path = effective_root / ".env"
+    env_vars = _load_env_file(env_path)
+    legacy_pw = env_vars.get("POSTGRES_PASSWORD") or "postgres"
+    existing_secret = env_vars.get("SECRET_KEY") or os.environ.get("SECRET_KEY") or ""
+
+    bundle = unseal_secrets(effective_root)
+    if bundle and bundle.get("POSTGRES_PASSWORD") and bundle.get("DB_APP_PASSWORD") and bundle.get("SECRET_KEY"):
+        if bundle.get("POSTGRES_PORT") != str(pg_port):
+            bundle = generate_db_credential_bundle(
+                pg_port,
+                admin_password=bundle["POSTGRES_PASSWORD"],
+                app_password=bundle["DB_APP_PASSWORD"],
+                secret_key=bundle["SECRET_KEY"],
+                app_user=bundle.get("DB_APP_USER") or "prathamone_app",
+            )
+            seal_secrets(effective_root, bundle)
+    else:
+        bundle = generate_db_credential_bundle(
+            pg_port,
+            secret_key=existing_secret if len(existing_secret.strip()) >= 32 else None,
+        )
+        seal_secrets(effective_root, bundle)
+
+    pg_hba = data_dir / "pg_hba.conf"
+    if not pg_hba.is_file():
+        needs_role_hardening = True
+    else:
+        hba_lines = [
+            ln.strip()
+            for ln in pg_hba.read_text(encoding="utf-8", errors="ignore").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        needs_role_hardening = any("trust" in ln.lower().split() for ln in hba_lines) or not hba_lines
+    # Ensure DB roles exist and SCRAM works before tightening pg_hba.conf
+    if needs_role_hardening or not (effective_root / ".bootstrap_complete").is_file():
+        try:
+            ok = asyncio.run(_apply_postgres_scram_and_roles(pg_port, legacy_pw, bundle))
+        except Exception as exc:
+            _append_datastore_log(logs_dir, f"Skipped live DB role hardening (stub/offline): {exc}")
+            ok = False
+        if ok:
+            _write_scram_pg_hba(data_dir)
+            if pg_ctl.is_file() and (data_dir / "postmaster.pid").is_file():
+                flags = 0x08000000 if sys.platform == "win32" else 0
+                subprocess.run(
+                    [str(pg_ctl), "reload", "-D", str(data_dir)],
+                    cwd=str(pg_ctl.parent),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=flags,
+                    timeout=10,
+                )
+            _append_datastore_log(
+                logs_dir,
+                f"PostgreSQL hardened to scram-sha-256 with sealed DPAPI vault and restricted role {bundle['DB_APP_USER']}.",
+            )
+
+    if env_path.is_file():
+        scrub_env_secrets(env_path)
+    elif institute_name:
+        _ensure_env_file(effective_root, pg_port, "", institute_name=institute_name, data_root=effective_root, seal_credentials=True)
+    return bundle
 
 
 async def _ensure_database_exists(db_url: str):
@@ -830,17 +1106,30 @@ def _run_inprocess_bootstrap(root_dir: Path, backend_dir: Path, pg_port: int, da
         except Exception:
             pass
 
+    from app.core.vault_secrets import unseal_secrets
+
     env_path = effective_root / ".env"
     env_vars = _load_env_file(env_path)
     if not env_vars and not env_path.exists():
         env_vars = _load_env_file(root_dir / ".env")
-    db_password = env_vars.get("POSTGRES_PASSWORD") or "postgres"
-    _ensure_env_file(root_dir, pg_port, db_password, institute_name, data_root=effective_root)
+    sealed_vault = unseal_secrets(effective_root)
+    db_password = env_vars.get("POSTGRES_PASSWORD") or sealed_vault.get("POSTGRES_PASSWORD") or "postgres"
+    _ensure_env_file(
+        root_dir,
+        pg_port,
+        db_password,
+        institute_name,
+        data_root=effective_root,
+        seal_credentials=bool(sealed_vault),
+    )
     env_vars = _load_env_file(env_path)
     os.environ["PRATHAM_ENV_FILE"] = str(env_path)
     os.environ.update(env_vars)
+    if sealed_vault.get("SECRET_KEY"):
+        os.environ["SECRET_KEY"] = sealed_vault["SECRET_KEY"]
 
-    db_url = f"postgresql+asyncpg://postgres:{db_password}@127.0.0.1:{pg_port}/prashant_academy"
+    admin_db_url = _resolve_vault_or_env_db_url(effective_root, pg_port, env_vars, prefer_admin=True)
+    db_url = _resolve_vault_or_env_db_url(effective_root, pg_port, env_vars, prefer_admin=False)
     os.environ["POSTGRES_PORT"] = str(pg_port)
     os.environ["DATABASE_URL"] = db_url
     if explicit_admin_pw:
@@ -863,7 +1152,7 @@ def _run_inprocess_bootstrap(root_dir: Path, backend_dir: Path, pg_port: int, da
     os.environ["SEED_BOARDS"] = boards
     os.environ["SEED_MEDIUMS"] = mediums
 
-    asyncio.run(_ensure_database_exists(db_url))
+    asyncio.run(_ensure_database_exists(admin_db_url))
 
     alembic_ini = backend_dir / "alembic.ini"
     if alembic_ini.exists():
@@ -995,25 +1284,60 @@ def _start_embedded_postgres(
 
     _clean_stale_pid_file(data_dir)
     if not (data_dir / "PG_VERSION").exists() and (pg_ctl.exists() or initdb.exists()):
+        from app.core.vault_secrets import (
+            generate_db_credential_bundle,
+            is_dpapi_supported,
+            seal_secrets,
+            unseal_secrets,
+        )
+
         data_dir.mkdir(parents=True, exist_ok=True)
         _append_datastore_log(logs_dir, f"Initializing PostgreSQL cluster at {data_dir}")
-        if pg_ctl.exists():
-            # pg_ctl drops elevated Windows Admin tokens automatically before invoking initdb/postgres.
-            subprocess.run(
-                [str(pg_ctl), "init", "-D", str(data_dir), "-o", "-U postgres -A trust --encoding=UTF8 --locale=C --no-instructions"],
-                cwd=str(pg_ctl.parent),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=True,
-                creationflags=flags,
-            )
-        else:
-            subprocess.run(
-                [str(initdb), "-D", str(data_dir), "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--locale=C", "--no-instructions"],
-                check=True,
-                creationflags=flags,
-            )
+        pwfile_path: Optional[Path] = None
+        init_auth_args = "-U postgres -A trust --encoding=UTF8 --locale=C --no-instructions"
+        if is_dpapi_supported():
+            existing_env = _load_env_file(effective_root / ".env")
+            pre_bundle = unseal_secrets(effective_root)
+            if not pre_bundle or not pre_bundle.get("POSTGRES_PASSWORD"):
+                raw_sec = existing_env.get("SECRET_KEY") or os.environ.get("SECRET_KEY") or ""
+                pre_bundle = generate_db_credential_bundle(
+                    5433,
+                    secret_key=raw_sec if len(raw_sec.strip()) >= 32 else None,
+                )
+                seal_secrets(effective_root, pre_bundle)
+            pwfile_path = effective_root / f".pg_init_pw_{os.getpid()}.tmp"
+            pwfile_path.write_text(pre_bundle["POSTGRES_PASSWORD"] + "\n", encoding="utf-8")
+            init_auth_args = f'-U postgres -A scram-sha-256 --pwfile="{pwfile_path}" --encoding=UTF8 --locale=C --no-instructions'
+
+        try:
+            if pg_ctl.exists():
+                # pg_ctl drops elevated Windows Admin tokens automatically before invoking initdb/postgres.
+                subprocess.run(
+                    [str(pg_ctl), "init", "-D", str(data_dir), "-o", init_auth_args],
+                    cwd=str(pg_ctl.parent),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=True,
+                    creationflags=flags,
+                )
+            else:
+                init_cmd = [str(initdb), "-D", str(data_dir), "-U", "postgres"]
+                if pwfile_path is not None:
+                    init_cmd.extend(["-A", "scram-sha-256", f"--pwfile={pwfile_path}"])
+                else:
+                    init_cmd.extend(["-A", "trust"])
+                init_cmd.extend(["--encoding=UTF8", "--locale=C", "--no-instructions"])
+                subprocess.run(
+                    init_cmd,
+                    check=True,
+                    creationflags=flags,
+                )
+        finally:
+            if pwfile_path is not None:
+                pwfile_path.unlink(missing_ok=True)
+        if pwfile_path is not None:
+            _write_scram_pg_hba(data_dir)
 
     own_pid_file = data_dir / "postmaster.pid"
     own_running_port = None
@@ -1080,6 +1404,8 @@ def _start_embedded_postgres(
                     break
                 time.sleep(0.5)
 
+    _ensure_sealed_vault_and_harden_pg(effective_root, data_dir, pg_port, pg_ctl, logs_dir)
+
     if run_bootstrap:
         # Check if bootstrap/alembic stamp needs execution
         bootstrap_marker = data_dir / ".bootstrap_complete"
@@ -1132,6 +1458,8 @@ def _nuitka_dependency_hints():
     """Ensure Nuitka standalone includes dynamic runtime dependencies used by external app/ modules."""
     import aiohttp.client  # noqa
     import alembic  # noqa
+    import alembic.config  # noqa
+    import alembic.script  # noqa
     import asyncpg  # noqa
     import bcrypt  # noqa
     import click  # noqa
@@ -1175,6 +1503,7 @@ def _nuitka_dependency_hints():
     import sqlalchemy.ext.asyncio  # noqa
     import sqlalchemy.orm  # noqa
     import sqlalchemy.pool  # noqa
+    import sqlalchemy.sql.base  # noqa
     import starlette  # noqa
     import starlette.requests  # noqa
     import tzdata  # noqa
@@ -1209,12 +1538,31 @@ def _nuitka_dependency_hints():
     import zoneinfo  # noqa
 
 
+def _prewarm_sqlalchemy_and_alembic() -> None:
+    """Synchronously initialize SQLAlchemy & Alembic on the main thread before concurrent imports/health checks."""
+    try:
+        import sqlalchemy  # noqa: F401
+        import sqlalchemy.orm  # noqa: F401
+        import sqlalchemy.ext.asyncio  # noqa: F401
+        import sqlalchemy.sql.base  # noqa: F401
+        import alembic.config  # noqa: F401
+        import alembic.script  # noqa: F401
+    except Exception as exc:
+        logging.getLogger("app").warning(
+            "SQLAlchemy/Alembic main-thread prewarm warning (%s): %s",
+            type(exc).__name__,
+            exc,
+        )
+
+
 def _create_progressive_asgi_app(shutdown_callback=None):
     """Bind /health, /openapi.json, and SPA static assets immediately while loading full routers in background."""
     import threading
     from fastapi import FastAPI, Request
     from fastapi.responses import FileResponse, JSONResponse, Response
     from fastapi.staticfiles import StaticFiles
+
+    _prewarm_sqlalchemy_and_alembic()
 
     bootstrap_app = FastAPI(
         title="PrathamOne EduOS — Coaching Institute Edition",
@@ -1359,6 +1707,7 @@ def _create_progressive_asgi_app(shutdown_callback=None):
                 message = await receive()
                 msg_type = message.get("type")
                 if msg_type == "lifespan.startup":
+                    _prewarm_sqlalchemy_and_alembic()
                     state["ready_event"] = asyncio.Event()
                     loop = asyncio.get_running_loop()
                     threading.Thread(
@@ -1443,14 +1792,24 @@ _EXPECTED_PYD_MANIFEST: Optional[dict[str, str]] = None
 
 
 def _preload_data_root_env(app_root: Path, data_root: Path) -> tuple[Optional[Path], dict[str, str]]:
-    """Load <data_root>/.env (or <app_root>/.env) into os.environ before importing app.core.config."""
+    """Load <data_root>/.env plus unsealed DPAPI secrets into an in-memory config map."""
+    from app.core.vault_secrets import unseal_secrets
+
     env_path = data_root / ".env"
     if not env_path.is_file() and (app_root / ".env").is_file():
         env_path = app_root / ".env"
     env_vars = _load_env_file(env_path)
+    sealed = unseal_secrets(data_root)
+    if sealed:
+        merged = dict(env_vars)
+        merged.update(sealed)
+        env_vars = merged
     if env_path.is_file():
         os.environ.setdefault("PRATHAM_ENV_FILE", str(env_path))
         for k, v in env_vars.items():
+            os.environ.setdefault(k, v)
+    elif sealed:
+        for k, v in sealed.items():
             os.environ.setdefault(k, v)
     if len(os.environ.get("SECRET_KEY", "").strip()) < 32:
         os.environ["SECRET_KEY"] = secrets.token_hex(32)
@@ -1462,22 +1821,48 @@ _BOOTSTRAP_HEALTH_CACHE: dict[str, dict] = {}
 
 def _get_bootstrap_health_payload(backend_dir: Optional[Path] = None) -> dict:
     """Return cached progressive-boot health payload synchronized with active VERSION and Alembic head."""
-    resolved_dir = backend_dir or BACKEND_DIR
-    cache_key = str(resolved_dir)
-    cached = _BOOTSTRAP_HEALTH_CACHE.get(cache_key)
-    if cached is not None:
-        return dict(cached)
-    app_version, build_number = _resolve_app_version_metadata()
-    heads, _, _ = _get_alembic_script_info(resolved_dir)
-    payload = {
-        "status": "healthy",
-        "product": "PrathamOne EduOS",
-        "version": app_version,
-        "build_number": build_number,
-        "alembic_head": heads[0] if heads else "unknown",
-    }
-    _BOOTSTRAP_HEALTH_CACHE[cache_key] = payload
-    return dict(payload)
+    try:
+        resolved_dir = backend_dir or BACKEND_DIR
+        cache_key = str(resolved_dir)
+        cached = _BOOTSTRAP_HEALTH_CACHE.get(cache_key)
+        if cached is not None:
+            return dict(cached)
+        try:
+            app_version, build_number = _resolve_app_version_metadata()
+        except Exception:
+            app_version, build_number = "unknown", "unknown"
+        heads, _, _ = _get_alembic_script_info(resolved_dir)
+        alembic_ini_exists = (resolved_dir / "alembic.ini").exists()
+        if alembic_ini_exists and not heads:
+            return {
+                "status": "warming_up",
+                "product": "PrathamOne EduOS",
+                "version": app_version,
+                "build_number": build_number,
+                "alembic_head": "unknown",
+            }
+        payload = {
+            "status": "healthy",
+            "product": "PrathamOne EduOS",
+            "version": app_version,
+            "build_number": build_number,
+            "alembic_head": heads[0] if heads else "unknown",
+        }
+        _BOOTSTRAP_HEALTH_CACHE[cache_key] = payload
+        return dict(payload)
+    except Exception as exc:
+        logging.getLogger("app").warning(
+            "Bootstrap health payload fallback triggered due to %s: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return {
+            "status": "warming_up",
+            "product": "PrathamOne EduOS",
+            "version": "unknown",
+            "build_number": "unknown",
+            "alembic_head": "unknown",
+        }
 
 
 def _resolve_app_version_metadata() -> tuple[str, str]:
@@ -1622,19 +2007,27 @@ async def _inspect_database_state(db_url: str, all_known_revs: set[str]) -> dict
 
 def _get_alembic_script_info(backend_dir: Path) -> tuple[list[str], set[str], list[str]]:
     """Return (heads, all_revision_ids, ordered_revisions_base_to_head) from local Alembic scripts."""
-    alembic_ini = backend_dir / "alembic.ini"
-    if not alembic_ini.exists():
-        return [], set(), []
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
+    try:
+        alembic_ini = backend_dir / "alembic.ini"
+        if not alembic_ini.exists():
+            return [], set(), []
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
 
-    alembic_cfg = Config(str(alembic_ini))
-    alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    script = ScriptDirectory.from_config(alembic_cfg)
-    heads = list(script.get_heads())
-    ordered_desc = [rev.revision for rev in script.walk_revisions()]
-    ordered_asc = list(reversed(ordered_desc))
-    return heads, set(ordered_asc), ordered_asc
+        alembic_cfg = Config(str(alembic_ini))
+        alembic_cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+        script = ScriptDirectory.from_config(alembic_cfg)
+        heads = list(script.get_heads())
+        ordered_desc = [rev.revision for rev in script.walk_revisions()]
+        ordered_asc = list(reversed(ordered_desc))
+        return heads, set(ordered_asc), ordered_asc
+    except Exception as exc:
+        logging.getLogger("app").warning(
+            "Fallback empty Alembic script info during bootstrap/inspection (%s): %s",
+            type(exc).__name__,
+            exc,
+        )
+        return [], set(), []
 
 
 def _compute_pending_revisions(current_revs: list[str], heads: list[str], ordered_asc: list[str]) -> list[str]:
@@ -1672,12 +2065,10 @@ def run_integrity_check(
 
     data_dir = data_root / "data"
     has_pg_cluster = (data_dir / "PG_VERSION").is_file()
-    db_url = (db_url_override or env_vars.get("DATABASE_URL") or "").strip()
-    if not db_url and env_vars.get("POSTGRES_PORT"):
-        db_pw = env_vars.get("POSTGRES_PASSWORD") or "postgres"
-        db_url = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{env_vars['POSTGRES_PORT']}/prashant_academy"
-
     probe_port = int(os.environ.get("POSTGRES_PORT") or env_vars.get("POSTGRES_PORT") or "5433")
+    db_url = (db_url_override or "").strip()
+    if not db_url and (env_vars.get("DATABASE_URL") or env_vars.get("POSTGRES_PORT") or env_vars.get("DB_APP_PASSWORD")):
+        db_url = _resolve_vault_or_env_db_url(data_root, probe_port, env_vars)
     started_pg_proc = None
     pg_start_error = None
     if start_pg_if_stopped and has_pg_cluster and not db_url_override:
@@ -1695,8 +2086,7 @@ def run_integrity_check(
                     data_root=data_root,
                     run_bootstrap=False,
                 )
-                db_pw = env_vars.get("POSTGRES_PASSWORD") or os.environ.get("POSTGRES_PASSWORD") or "postgres"
-                db_url = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{probe_port}/prashant_academy"
+                db_url = _resolve_vault_or_env_db_url(data_root, probe_port, env_vars)
                 os.environ["POSTGRES_PORT"] = str(probe_port)
             except Exception as exc:
                 pg_start_error = str(exc)
@@ -1800,10 +2190,10 @@ def run_repair(
 
     clean_mode = (mode or "").strip().lower()
     has_pg_cluster = (data_root / "data" / "PG_VERSION").is_file()
-    db_url = (db_url_override or env_vars.get("DATABASE_URL") or "").strip()
-    if not db_url and env_vars.get("POSTGRES_PORT"):
-        db_pw = env_vars.get("POSTGRES_PASSWORD") or "postgres"
-        db_url = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{env_vars['POSTGRES_PORT']}/prashant_academy"
+    probe_port = int(os.environ.get("POSTGRES_PORT") or env_vars.get("POSTGRES_PORT") or "5433")
+    db_url = (db_url_override or "").strip()
+    if not db_url and (env_vars.get("DATABASE_URL") or env_vars.get("POSTGRES_PORT") or env_vars.get("DB_APP_PASSWORD")):
+        db_url = _resolve_vault_or_env_db_url(data_root, probe_port, env_vars)
 
     started_pg_proc = None
     try:
@@ -1813,7 +2203,6 @@ def run_repair(
             and not db_url_override
             and (_resolve_datastore_dir(app_root) / "bin" / "postgres.exe").is_file()
         ):
-            probe_port = int(os.environ.get("POSTGRES_PORT") or env_vars.get("POSTGRES_PORT") or "5433")
             if not _is_port_in_use(probe_port):
                 started_pg_proc, probe_port = _start_embedded_postgres(
                     app_root,
@@ -1821,8 +2210,7 @@ def run_repair(
                     data_root=data_root,
                     run_bootstrap=False,
                 )
-                db_pw = env_vars.get("POSTGRES_PASSWORD") or os.environ.get("POSTGRES_PASSWORD") or "postgres"
-                db_url = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{probe_port}/prashant_academy"
+                db_url = _resolve_vault_or_env_db_url(data_root, probe_port, env_vars)
                 os.environ["POSTGRES_PORT"] = str(probe_port)
 
         if db_url:
@@ -1898,8 +2286,7 @@ def run_migrate_only(
                 data_root=data_root,
                 run_bootstrap=False,
             )
-            db_pw = env_vars.get("POSTGRES_PASSWORD") or os.environ.get("POSTGRES_PASSWORD") or "postgres"
-            db_url = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{pg_port}/prashant_academy"
+            db_url = _resolve_vault_or_env_db_url(data_root, pg_port, env_vars)
             os.environ["POSTGRES_PORT"] = str(pg_port)
 
         if not db_url:
@@ -2042,14 +2429,13 @@ def run_cli_backup(
                     pass
             if not already_up:
                 started_pg_proc, pg_port = _start_embedded_postgres(
-                app_root,
-                backend_dir,
-                data_root=data_root,
-                run_bootstrap=False,
-            )
-            db_pw = env_vars.get("POSTGRES_PASSWORD") or os.environ.get("POSTGRES_PASSWORD") or "postgres"
+                    app_root,
+                    backend_dir,
+                    data_root=data_root,
+                    run_bootstrap=False,
+                )
             os.environ["POSTGRES_PORT"] = str(pg_port)
-            os.environ["DATABASE_URL"] = f"postgresql+asyncpg://postgres:{db_pw}@127.0.0.1:{pg_port}/prashant_academy"
+            os.environ["DATABASE_URL"] = _resolve_vault_or_env_db_url(data_root, pg_port, env_vars)
 
         async def _exec_backup() -> dict:
             from sqlalchemy import select
@@ -2144,6 +2530,7 @@ def main():
         help="Execute an idempotent System Integrity & Recovery repair mode and exit",
     )
     parser.add_argument("--migrate-only", action="store_true", help="Execute forward Alembic migrations to head with schema verification and exit")
+    parser.add_argument("--seal-vault", action="store_true", help="Initialize and seal embedded PostgreSQL with DPAPI vault & SCRAM-SHA-256 and exit")
     parser.add_argument("--backup-now", action="store_true", help="Run a headless verified PostgreSQL backup and exit")
     parser.add_argument("--prune", action="store_true", help="Apply GFS retention pruning alongside --backup-now")
     parser.add_argument("--data-root", default="", help="Explicit user-writable data root override for data/, logs/, backups/, and .env")
@@ -2238,6 +2625,24 @@ def main():
         print(json.dumps(result, indent=2, ensure_ascii=False))
         sys.exit(code)
 
+    if args.seal_vault:
+        _verify_pyd_integrity()
+        active_logs_dir = _resolve_logs_dir(APP_ROOT, DATA_ROOT, create_app_logs=True)
+        os.environ["PRATHAM_LOGS_DIR"] = str(active_logs_dir)
+        pg_proc_seal = None
+        try:
+            pg_proc_seal, pg_port_seal = _start_embedded_postgres(
+                APP_ROOT,
+                BACKEND_DIR,
+                data_root=DATA_ROOT,
+                run_bootstrap=False,
+            )
+            print(json.dumps({"outcome": "sealed", "data_root": str(DATA_ROOT), "pg_port": pg_port_seal}))
+        finally:
+            if pg_proc_seal is not None:
+                _stop_postgres_graceful(APP_ROOT, pg_proc_seal, DATA_ROOT)
+        return
+
     if args.backup_now:
         _verify_pyd_integrity()
         active_logs_dir = _resolve_logs_dir(APP_ROOT, DATA_ROOT, create_app_logs=True)
@@ -2271,13 +2676,18 @@ def main():
         pg_proc, pg_port = _start_embedded_postgres(APP_ROOT, BACKEND_DIR, data_root=DATA_ROOT)
         atexit.register(_stop_postgres_graceful, APP_ROOT, pg_proc, DATA_ROOT)
 
+    from app.core.vault_secrets import scrub_process_environ_secrets, unseal_secrets
+
     data_env_path = DATA_ROOT / ".env"
+    sealed_vault = unseal_secrets(DATA_ROOT)
+    seal_mode = bool(sealed_vault)
     if not data_env_path.exists():
-        db_pw = os.environ.get("POSTGRES_PASSWORD") or "postgres"
-        _ensure_env_file(APP_ROOT, pg_port, db_pw, data_root=DATA_ROOT)
+        db_pw = sealed_vault.get("POSTGRES_PASSWORD") or os.environ.get("POSTGRES_PASSWORD") or "postgres"
+        _ensure_env_file(APP_ROOT, pg_port, db_pw, data_root=DATA_ROOT, seal_credentials=seal_mode)
     elif not args.uvicorn_only and (_resolve_datastore_dir(APP_ROOT) / "bin" / "postgres.exe").exists():
         cur_env = _load_env_file(data_env_path)
-        _ensure_env_file(APP_ROOT, pg_port, cur_env.get("POSTGRES_PASSWORD") or "postgres", data_root=DATA_ROOT)
+        db_pw = sealed_vault.get("POSTGRES_PASSWORD") or cur_env.get("POSTGRES_PASSWORD") or "postgres"
+        _ensure_env_file(APP_ROOT, pg_port, db_pw, data_root=DATA_ROOT, seal_credentials=seal_mode)
 
     os.environ["PRATHAM_ENV_FILE"] = str(data_env_path)
     env_vars = _load_env_file(data_env_path)
@@ -2285,9 +2695,17 @@ def main():
         os.environ[k] = v
 
     if not args.uvicorn_only and (_resolve_datastore_dir(APP_ROOT) / "bin" / "postgres.exe").exists():
-        db_pass = os.environ.get("POSTGRES_PASSWORD", "postgres")
         os.environ["POSTGRES_PORT"] = str(pg_port)
-        os.environ["DATABASE_URL"] = f"postgresql+asyncpg://postgres:{db_pass}@127.0.0.1:{pg_port}/prashant_academy"
+        os.environ["DATABASE_URL"] = _resolve_vault_or_env_db_url(DATA_ROOT, pg_port, env_vars)
+        if sealed_vault.get("SECRET_KEY"):
+            os.environ["SECRET_KEY"] = sealed_vault["SECRET_KEY"]
+
+    # Bind sealed credentials into settings & SQLAlchemy engine in RAM, then scrub os.environ cleanly
+    if seal_mode:
+        import app.core.config  # noqa: F401
+        import app.core.database  # noqa: F401
+
+        scrub_process_environ_secrets()
 
     app_ver, build_num = _resolve_app_version_metadata()
     try:
@@ -2338,6 +2756,7 @@ def main():
         if srv is not None:
             srv.should_exit = True
 
+    _prewarm_sqlalchemy_and_alembic()
     progressive_app = _create_progressive_asgi_app(shutdown_callback=_trigger_graceful_shutdown)
 
     uvicorn_kwargs = {

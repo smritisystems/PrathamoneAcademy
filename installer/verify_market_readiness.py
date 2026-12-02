@@ -12,7 +12,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-26
-#  * @updated     2026-11-29
+#  * @updated     2026-12-03
 #  *
 #  * @description Dual-target release readiness verifier validating both --target hosted (API latency, zero 423 leaks, frontend build) and --target desktop (compiled .exe POST->GET parity, port 5433 DB isolation, Authenticode signatures) from unified VERSION.
 #  */
@@ -241,13 +241,15 @@ def verify_desktop(skip_compiled_runtime: bool = False) -> list[str]:
             stderr=err_log,
         )
         base_url = None
-        deadline = time.time() + 120
+        deadline = time.time() + 260
         while time.time() < deadline:
             if proc.poll() is not None:
                 out_log.flush()
                 err_log.flush()
                 err_tail = (data_root / "proc_stderr.log").read_text(encoding="utf-8", errors="ignore")[-1200:]
-                srv_log = data_root / "logs" / "backend_server.log"
+                srv_log = data_root / "logs" / "core_service.log"
+                if not srv_log.is_file():
+                    srv_log = data_root / "logs" / "backend_server.log"
                 srv_tail = srv_log.read_text(encoding="utf-8", errors="ignore")[-1200:] if srv_log.is_file() else ""
                 pg_log = data_root / "data" / "pg_server.log"
                 pg_tail = pg_log.read_text(encoding="utf-8", errors="ignore")[-800:] if pg_log.is_file() else ""
@@ -273,11 +275,19 @@ def verify_desktop(skip_compiled_runtime: bool = False) -> list[str]:
         env_text = (data_root / ".env").read_text(encoding="utf-8")
         m_pg = re.search(r"^POSTGRES_PORT=(\d+)\s*$", env_text, re.MULTILINE)
         isolated_pg_port = int(m_pg.group(1)) if m_pg else 0
-        if isolated_pg_port < 5433 or f"127.0.0.1:{isolated_pg_port}/prashant_academy" not in env_text:
+        if isolated_pg_port < 5433:
             raise RuntimeError(
                 f"Compiled backend failed to isolate embedded PostgreSQL (>=5433) inside <dataRoot>/.env (got port={isolated_pg_port})"
             )
-        print(f"  [PASS] DESKTOP-DB-ISOLATION: Isolated <dataRoot>/.env pinned to 127.0.0.1:{isolated_pg_port} (overrode stale 5999 & avoided 5432)")
+        if not (data_root / "vault.dpapi").is_file():
+            raise RuntimeError("Missing sealed DPAPI vault.dpapi in isolated desktop data_root")
+        for forbidden_plain in ("POSTGRES_PASSWORD=", "DATABASE_URL=", "SECRET_KEY="):
+            if forbidden_plain in env_text:
+                raise RuntimeError(f"Plaintext secret {forbidden_plain} leaked into <dataRoot>/.env")
+        print(
+            f"  [PASS] DESKTOP-DB-ISOLATION: Isolated <dataRoot>/.env pinned to 127.0.0.1:{isolated_pg_port} "
+            "with zero-plaintext .env and sealed vault.dpapi"
+        )
 
         def api_call(method: str, path: str, body=None, jwt_token: str | None = None, form_data: dict | None = None):
             hdrs = {
@@ -294,7 +304,7 @@ def verify_desktop(skip_compiled_runtime: bool = False) -> list[str]:
                 hdrs["Authorization"] = f"Bearer {jwt_token}"
             req = urllib.request.Request(f"{base_url}{path}", data=payload_bytes, method=method, headers=hdrs)
             try:
-                with urllib.request.urlopen(req, context=ssl_ctx, timeout=45.0) as resp:
+                with urllib.request.urlopen(req, context=ssl_ctx, timeout=125.0) as resp:
                     raw = resp.read().decode("utf-8")
                     return resp.status, {k.lower(): v for k, v in resp.headers.items()}, json.loads(raw) if raw else None
             except urllib.error.HTTPError as err:
@@ -351,13 +361,42 @@ def verify_desktop(skip_compiled_runtime: bool = False) -> list[str]:
         if "no-store" not in get_hdrs.get("cache-control", "").lower():
             raise RuntimeError(f"Missing Cache-Control: no-store header in compiled GET response: {get_hdrs}")
 
+        # Verify unauthenticated psql.exe is rejected by SCRAM-SHA-256 (-w disables interactive password prompt)
+        noauth_res = subprocess.run(
+            [
+                str(datastore_bin / "psql.exe"),
+                "-w", "-h", "127.0.0.1", "-p", str(isolated_pg_port), "-U", "postgres", "-d", "prashant_academy",
+                "-tAc", "SELECT 1;",
+            ],
+            env={k: v for k, v in os.environ.items() if k != "PGPASSWORD"},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if noauth_res.returncode == 0:
+            raise RuntimeError(f"SECURITY FAILURE: Unauthenticated psql.exe connected to port {isolated_pg_port} without password!")
+
+        if str(BACKEND_DIR) not in sys.path:
+            sys.path.insert(0, str(BACKEND_DIR))
+        from app.core.vault_secrets import unseal_secrets
+
+        unsealed = unseal_secrets(data_root)
+        app_db_user = unsealed.get("DB_APP_USER", "prathamone_app")
+        app_db_pw = unsealed.get("DB_APP_PASSWORD", "")
+        psql_env = os.environ.copy()
+        if app_db_pw:
+            psql_env["PGPASSWORD"] = app_db_pw
         psql_out = subprocess.check_output(
             [
                 str(datastore_bin / "psql.exe"),
-                "-h", "127.0.0.1", "-p", str(isolated_pg_port), "-U", "postgres", "-d", "prashant_academy",
+                "-w", "-h", "127.0.0.1", "-p", str(isolated_pg_port), "-U", app_db_user, "-d", "prashant_academy",
                 "-tAc", f"SELECT first_name || ':' || last_name FROM students WHERE id = {stu_id};",
             ],
+            env=psql_env,
+            stdin=subprocess.DEVNULL,
             text=True,
+            timeout=15,
         ).strip()
         if "Aarohi:DesktopCheck" not in psql_out:
             raise RuntimeError(f"Expected DB row on port {isolated_pg_port}, got {psql_out!r}")

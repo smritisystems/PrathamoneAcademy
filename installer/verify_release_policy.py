@@ -12,12 +12,14 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-25
-#  * @updated     2026-11-29
+#  * @updated     2026-12-03
 #  *
-#  * @description Automated Pre-Build Governance Auditor enforcing installer/BUILD_AND_INSTALLER_POLICY.md:
+#  * @description Automated Pre-Build & Post-Build Governance Auditor enforcing AGENTS.md / installer policies.
 #  */
 
 import argparse
+import ast
+import hashlib
 import json
 import re
 import sys
@@ -134,12 +136,49 @@ class PolicyAuditor:
         else:
             self.fail("VER-HEALTH", "backend/app/main.py /health returns static payload without version/alembic_head")
 
-        # Verify single Alembic head exists
+        # Verify single linear Alembic head exists (fast zero-import AST DAG scan)
         versions_dir = REPO_ROOT / "backend" / "alembic" / "versions"
-        if versions_dir.is_dir() and list(versions_dir.glob("*.py")):
-            self.ok("VER-ALEMBIC", f"Found Alembic migration revisions in {versions_dir}")
-        else:
+        version_files = sorted(versions_dir.glob("*.py")) if versions_dir.is_dir() else []
+        if not version_files:
             self.fail("VER-ALEMBIC", "Missing Alembic migration scripts")
+            return
+
+        revs: set[str] = set()
+        parents: set[str] = set()
+        for vf in version_files:
+            try:
+                tree = ast.parse(vf.read_text(encoding="utf-8"), filename=str(vf))
+            except Exception as exc:
+                self.fail("VER-ALEMBIC", f"Unable to parse migration {vf.name}: {exc}")
+                return
+            for node in tree.body:
+                target_id = None
+                val_node = None
+                if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                    target_id = node.targets[0].id
+                    val_node = node.value
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    target_id = node.target.id
+                    val_node = node.value
+                if target_id not in ("revision", "down_revision") or val_node is None:
+                    continue
+                try:
+                    lit = ast.literal_eval(val_node)
+                except Exception:
+                    lit = None
+                if target_id == "revision" and isinstance(lit, str):
+                    revs.add(lit)
+                elif target_id == "down_revision":
+                    if isinstance(lit, str):
+                        parents.add(lit)
+                    elif isinstance(lit, (tuple, list)):
+                        parents.update(x for x in lit if isinstance(x, str))
+
+        heads = sorted(revs - parents)
+        if len(heads) == 1:
+            self.ok("VER-ALEMBIC", f"Single linear Alembic head verified: {heads[0]} ({len(revs)} revisions)")
+        else:
+            self.fail("VER-ALEMBIC", f"Expected single linear Alembic head, found {len(heads)}: {heads}")
 
     def check_security_and_networking(self):
         run_server_txt = (REPO_ROOT / "backend" / "run_server.py").read_text(encoding="utf-8")
@@ -189,6 +228,34 @@ class PolicyAuditor:
         else:
             self.fail("SEC-SIGN", "build_release.py Authenticode hook covers only Setup EXE (missing PrathamOne.exe, StopPrathamOne.exe, prathamone_backend.exe)")
 
+        # 6. Permanent Release Build & Security Gate Governance Policy enforcement
+        agents_txt = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8") if (REPO_ROOT / "AGENTS.md").is_file() else ""
+        claude_txt = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8") if (REPO_ROOT / "CLAUDE.md").is_file() else ""
+        policy_in_agents = "--skip-gate1" in agents_txt and "--skip-gate2" in agents_txt and "--archive-release" in agents_txt
+        policy_in_claude = (not (REPO_ROOT / "CLAUDE.md").is_file()) or (
+            "--skip-gate1" in claude_txt and "--skip-gate2" in claude_txt and "--archive-release" in claude_txt
+        )
+        gates_wired = (
+            "_enforce_release_gate_freshness" in build_rel_txt
+            and "compile_core_and_services" in build_rel_txt
+            and "_EXPECTED_PYD_MANIFEST" in build_rel_txt
+            and "run_verification_gate" in build_rel_txt
+        )
+        if policy_in_agents and policy_in_claude and gates_wired:
+            self.ok("SEC-GATE-POLICY", "Permanent Release Build & Security Gate Policy enforced across AGENTS.md, CLAUDE.md, and build_release.py")
+        else:
+            self.fail(
+                "SEC-GATE-POLICY",
+                f"Missing Release Build & Security Gate enforcement (agents={policy_in_agents}, claude={policy_in_claude}, build_release={gates_wired})",
+            )
+
+        # 7. Zero-plaintext .env DPAPI vault & SCRAM-SHA-256 installer hardening check
+        vault_mod = REPO_ROOT / "backend" / "app" / "core" / "vault_secrets.py"
+        if vault_mod.is_file() and "-A trust" not in iss_txt and "--seal-vault" in iss_txt and "scram-sha-256" in run_server_txt:
+            self.ok("SEC-DB-VAULT", "Zero-plaintext DPAPI vault.dpapi, SCRAM-SHA-256 pg_hba enforcement, and non-trust init verified")
+        else:
+            self.fail("SEC-DB-VAULT", "Missing DPAPI vault_secrets.py, --seal-vault in setup, or SCRAM-SHA-256 enforcement")
+
     def check_dpdp_lifecycle_and_hygiene(self):
         iss_txt = (INSTALLER_DIR / "prathamone_setup.iss").read_text(encoding="utf-8")
 
@@ -232,11 +299,63 @@ class PolicyAuditor:
         except Exception as exc:
             self.fail("HYGIENE-DIST", f"Unable to run check_release_hygiene audit: {exc}")
 
-    def run_all(self) -> bool:
+    def check_post_build_payload(self):
+        """Post-build smoke gate: verify release_payload binaries, .pyd manifests, and VERSION are fresh."""
+        payload_dir = REPO_ROOT / "build_staging" / "release_payload"
+        backend_dir = payload_dir / "backend"
+        backend_exe = backend_dir / "prathamone_backend.exe"
+        manifest_path = backend_dir / "integrity_manifest.json"
+        if not backend_exe.is_file() or not manifest_path.is_file():
+            self.fail("POST-BUILD-MANIFEST", "Missing build_staging/release_payload backend binary or integrity_manifest.json")
+            return
+
+        pkg_ver = json.loads((REPO_ROOT / "package.json").read_text(encoding="utf-8")).get("version", "")
+        payload_pkg = payload_dir / "package.json"
+        payload_ver = json.loads(payload_pkg.read_text(encoding="utf-8")).get("version", "") if payload_pkg.is_file() else ""
+        if payload_ver == pkg_ver and pkg_ver:
+            self.ok("POST-BUILD-VERSION", f"release_payload package.json matches VERSION {pkg_ver}")
+        else:
+            self.fail("POST-BUILD-VERSION", f"release_payload VERSION mismatch: expected {pkg_ver}, got {payload_ver}")
+
+        watched_sources: list[Path] = [REPO_ROOT / "backend" / "run_server.py"]
+        watched_sources.extend((REPO_ROOT / "backend" / "app").rglob("*.py"))
+        watched_sources.extend((REPO_ROOT / "backend" / "alembic" / "versions").glob("*.py"))
+        watched_sources.extend((INSTALLER_DIR / "src").glob("*.cs"))
+        newest_src = max((p.stat().st_mtime for p in watched_sources if p.is_file()), default=0.0)
+
+        compiled_pyds = [p for sub in ("app/core", "app/services") for p in (backend_dir / sub).glob("*.pyd")]
+        if compiled_pyds and backend_exe.stat().st_mtime >= newest_src and min(p.stat().st_mtime for p in compiled_pyds) >= newest_src:
+            self.ok("POST-BUILD-FRESHNESS", f"prathamone_backend.exe and {len(compiled_pyds)} .pyd binaries are newer than all watched sources")
+        else:
+            self.fail("POST-BUILD-FRESHNESS", "Stale build_staging/release_payload binaries detected; run full python build_staging/build_release.py --archive-release")
+
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            self.fail("POST-BUILD-MANIFEST", f"Invalid integrity_manifest.json: {exc}")
+            return
+
+        mismatches = 0
+        for pyd in compiled_pyds:
+            sub = pyd.parent.name
+            canonical_key = f"app/{sub}/{pyd.name.split('.')[0]}.pyd"
+            rel_key = f"app/{sub}/{pyd.name}"
+            expected_hash = str(manifest.get(rel_key) or manifest.get(canonical_key) or "").lower()
+            actual_hash = hashlib.sha256(pyd.read_bytes()).hexdigest().lower()
+            if not expected_hash or actual_hash != expected_hash:
+                mismatches += 1
+        if compiled_pyds and mismatches == 0:
+            self.ok("POST-BUILD-MANIFEST", f"Gate 2 integrity_manifest.json verified ({len(compiled_pyds)} .pyd SHA-256 matches)")
+        else:
+            self.fail("POST-BUILD-MANIFEST", f"Gate 2 integrity_manifest.json failed ({mismatches} mismatches, {len(compiled_pyds)} .pyd files)")
+
+    def run_all(self, post_build: bool = False) -> bool:
         self.check_branding_and_assets()
         self.check_version_consistency()
         self.check_security_and_networking()
         self.check_dpdp_lifecycle_and_hygiene()
+        if post_build:
+            self.check_post_build_payload()
 
         print("\n======================================================================")
         print("  PRATHAMONE EduOS — BUILD & INSTALLER POLICY AUDIT")
@@ -254,10 +373,11 @@ class PolicyAuditor:
 def main():
     parser = argparse.ArgumentParser(description="Validate PrathamOne EduOS build/release policy compliance")
     parser.add_argument("--strict", action="store_true", help="Exit with code 1 if any policy gap is detected")
+    parser.add_argument("--post-build", action="store_true", help="Also verify compiled release_payload .pyd freshness & integrity manifest")
     args = parser.parse_args()
 
     auditor = PolicyAuditor()
-    compliant = auditor.run_all()
+    compliant = auditor.run_all(post_build=args.post_build)
     if args.strict and not compliant:
         sys.exit(1)
     sys.exit(0)

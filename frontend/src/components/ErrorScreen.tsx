@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-05
- * @updated     2026-11-16
+ * @updated     2026-12-03
  *
  * @description Centralized, user-friendly error recovery interface with diagnostic drawer and safe support actions.
  */
@@ -31,6 +31,8 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
+  Lock,
+  KeyRound,
 } from 'lucide-react'
 import {
   ErrorCategory,
@@ -87,6 +89,11 @@ export const ErrorScreen: React.FC<ErrorScreenProps> = ({
           window.location.href = '/login'
         }
         break
+      case 'open_licensing':
+        if (typeof window !== 'undefined') {
+          window.location.href = '/license-activation'
+        }
+        break
       case 'go_dashboard':
         if (typeof window !== 'undefined') {
           window.location.href = '/dashboard'
@@ -126,6 +133,8 @@ export const ErrorScreen: React.FC<ErrorScreenProps> = ({
         return <Sparkles className="w-12 h-12 text-primary-500" />
       case 'module':
         return <RefreshCw className="w-12 h-12 text-primary-600" />
+      case 'locked':
+        return <Lock className="w-12 h-12 text-amber-600" />
       case 'data':
       case 'general':
       default:
@@ -144,6 +153,8 @@ export const ErrorScreen: React.FC<ErrorScreenProps> = ({
         return { label: 'Reload Application', icon: RefreshCw }
       case 'login_again':
         return { label: 'Login Again', icon: LogIn }
+      case 'open_licensing':
+        return { label: 'Upgrade / Activate License', icon: KeyRound }
       case 'go_dashboard':
         return { label: 'Go to Dashboard', icon: LayoutDashboard }
       case 'contact_support':

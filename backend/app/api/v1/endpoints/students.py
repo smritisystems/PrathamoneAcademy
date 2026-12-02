@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-28
+#  * @updated     2026-12-03
 #  *
 #  * @description API endpoints for student CRUD, profile editing, guardian details, and identity documents.
 #  */
@@ -931,6 +931,7 @@ class StudentDocumentCreate(BaseModel):
 @router.get("/{student_id}/profile")
 async def get_student_admin_profile(
     student_id: int,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_role("superadmin", "admin", "principal", "teacher", "accountant", "staff")),
 ):
@@ -938,6 +939,13 @@ async def get_student_admin_profile(
     Comprehensive 8-tab profile view for Admin and Teachers:
     Overview, Enrollment, Classes, Attendance, Tests, Fees, Documents, Activity
     """
+    from app.api.v1.endpoints.license import is_lease_module_allowed
+    from app.services.license_service import get_verified_lease_claims
+
+    lease_claims = get_verified_lease_claims(request)
+    allow_crm = is_lease_module_allowed(lease_claims, "crm")
+    allow_comm = is_lease_module_allowed(lease_claims, "communication")
+    allow_billing = is_lease_module_allowed(lease_claims, "billing")
     # 1. Base Student with relations
     res = await db.execute(
         select(Student)
@@ -1349,57 +1357,89 @@ async def get_student_admin_profile(
         })
 
     # 9. Communication History & Linked Lead Integration (Canonical SSOT Ledger)
-    lead_row = (await db.execute(
-        select(Lead).where(Lead.converted_student_id == student_id)
-    )).scalar_one_or_none()
+    lead_row = (
+        (await db.execute(select(Lead).where(Lead.converted_student_id == student_id))).scalar_one_or_none()
+        if allow_crm
+        else None
+    )
     lead_id = lead_row.id if lead_row else None
 
-    comm_conditions = [
-        and_(CommunicationLog.recipient_type == "STUDENT", CommunicationLog.recipient_id == student_id),
-    ]
-    if lead_id:
-        comm_conditions.append(CommunicationLog.lead_id == lead_id)
-    if student.phone or student.email:
-        dest_conditions = []
-        if student.phone:
-            dest_conditions.append(CommunicationLog.recipient_destination == student.phone)
-        if student.email:
-            dest_conditions.append(CommunicationLog.recipient_destination == student.email)
-        comm_conditions.append(and_(CommunicationLog.institution_id == student.institution_id, or_(*dest_conditions)))
-
-    comm_stmt = (
-        select(CommunicationLog)
-        .where(or_(*comm_conditions))
-        .order_by(desc(CommunicationLog.created_at))
-        .limit(30)
-    )
-    comms = (await db.execute(comm_stmt)).scalars().all()
-    seen_comm_ids = set()
     communications_list = []
-    for c in comms:
-        if c.id in seen_comm_ids:
-            continue
-        seen_comm_ids.add(c.id)
-        is_lead = bool(lead_id and c.lead_id == lead_id)
-        origin_label = "Enquiry CRM Lead" if is_lead else "Student Communication"
-        communications_list.append({
-            "id": c.id,
-            "channel": c.channel,
-            "recipient_name": c.recipient_name,
-            "recipient_destination": c.recipient_destination,
-            "subject": c.subject or "Communication Notification",
-            "content": c.content,
-            "status": c.status,
-            "is_lead_history": is_lead,
-            "created_at": str(c.created_at),
-        })
-        activity_timeline.append({
-            "id": f"comm-{c.id}",
-            "type": "communication",
-            "action": c.channel.lower(),
-            "description": f"[{c.channel.upper()}] {c.subject or c.content[:60]} ({origin_label})",
-            "timestamp": str(c.created_at),
-        })
+    if allow_comm:
+        comm_conditions = [
+            and_(CommunicationLog.recipient_type == "STUDENT", CommunicationLog.recipient_id == student_id),
+        ]
+        if lead_id:
+            comm_conditions.append(CommunicationLog.lead_id == lead_id)
+        if student.phone or student.email:
+            dest_conditions = []
+            if student.phone:
+                dest_conditions.append(CommunicationLog.recipient_destination == student.phone)
+            if student.email:
+                dest_conditions.append(CommunicationLog.recipient_destination == student.email)
+            comm_conditions.append(and_(CommunicationLog.institution_id == student.institution_id, or_(*dest_conditions)))
+
+        comm_stmt = (
+            select(CommunicationLog)
+            .where(or_(*comm_conditions))
+            .order_by(desc(CommunicationLog.created_at))
+            .limit(30)
+        )
+        comms = (await db.execute(comm_stmt)).scalars().all()
+        seen_comm_ids = set()
+        for c in comms:
+            if c.id in seen_comm_ids:
+                continue
+            seen_comm_ids.add(c.id)
+            is_lead = bool(lead_id and c.lead_id == lead_id)
+            origin_label = "Enquiry CRM Lead" if is_lead else "Student Communication"
+            communications_list.append({
+                "id": c.id,
+                "channel": c.channel,
+                "recipient_name": c.recipient_name,
+                "recipient_destination": c.recipient_destination,
+                "subject": c.subject or "Communication Notification",
+                "content": c.content,
+                "status": c.status,
+                "is_lead_history": is_lead,
+                "created_at": str(c.created_at),
+            })
+            activity_timeline.append({
+                "id": f"comm-{c.id}",
+                "type": "communication",
+                "action": c.channel.lower(),
+                "description": f"[{c.channel.upper()}] {c.subject or c.content[:60]} ({origin_label})",
+                "timestamp": str(c.created_at),
+            })
+
+    effective_fees = (
+        fee_details
+        if allow_billing
+        else {
+            "summary": {
+                "base_fees": 0.0,
+                "concessions": 0.0,
+                "scholarships": 0.0,
+                "sponsor_funding": 0.0,
+                "net_fees": 0.0,
+                "total_fees": 0.0,
+                "gross_paid": 0.0,
+                "refunds_completed": 0.0,
+                "total_paid": 0.0,
+                "outstanding": 0.0,
+                "collection_rate": 0.0,
+            },
+            "governance": None,
+            "waiver_history": [],
+            "approval_history": [],
+            "invoices": [],
+            "concessions": [],
+            "payments": [],
+            "locked_by_license": True,
+        }
+    )
+    if not allow_billing:
+        activity_timeline = [item for item in activity_timeline if item.get("type") != "payment"]
 
     # Sort combined activity timeline in reverse chronological order
     activity_timeline.sort(key=lambda x: str(x.get("timestamp", "")), reverse=True)
@@ -1409,7 +1449,7 @@ async def get_student_admin_profile(
             "id": f"enroll-{student.id}",
             "type": "enrollment",
             "action": "enrolled",
-            "description": f"Student admitted into Prashant Academy on {student.admission_date}",
+            "description": f"Student admitted on {student.admission_date}",
             "timestamp": str(student.admission_date),
         })
 
@@ -1461,7 +1501,7 @@ async def get_student_admin_profile(
                 "present_days": att_present,
                 "absent_days": att_absent,
             },
-            "fee_summary": fee_details["summary"],
+            "fee_summary": effective_fees["summary"],
             "recent_test": test_results[0] if test_results else None,
         },
         "enrollment": enrollment_list,
@@ -1481,7 +1521,7 @@ async def get_student_admin_profile(
             "records": att_records,
         },
         "tests": test_results,
-        "fees": fee_details,
+        "fees": effective_fees,
         "documents": documents_list,
         "activity": activity_timeline,
         "communications": communications_list,

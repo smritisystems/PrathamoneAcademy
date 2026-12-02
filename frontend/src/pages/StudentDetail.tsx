@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-28
+ * @updated     2026-12-03
  *
  * @description Comprehensive student profile workspace with multi-tab master record editing for administrators.
  */
@@ -33,6 +33,7 @@ import {
 import ShareModal from '../components/ShareModal'
 import { studentsApi, standardsApi, divisionsApi, feesApi, homeworkApi } from '../api/endpoints'
 import { useAuthStore, isUserAdmin } from '../store/authStore'
+import { useLicenseModules } from '../hooks/useLicenseModules'
 import toast from 'react-hot-toast'
 import { StatusBadge } from '../components/Badge'
 import type { StudentDocumentItem, AcademicActivityRegisterItem } from '../types'
@@ -65,6 +66,9 @@ export default function StudentDetailPage() {
 
   const currentUser = useAuthStore((s) => s.user)
   const canEdit = isUserAdmin(currentUser)
+  const { isModuleEnabled } = useLicenseModules()
+  const allowHomeworkModule = isModuleEnabled('homework')
+  const allowBillingModule = isModuleEnabled('billing')
 
   // Share Modal State
   const [showShareModal, setShowShareModal] = useState(false)
@@ -153,6 +157,10 @@ export default function StudentDetailPage() {
   })
 
   const handleOpenAdjustFees = async () => {
+    if (!allowBillingModule) {
+      toast.error('The Billing & Fees module is not included in your current license.')
+      return
+    }
     setAdjustFeesError(null)
     setAdjustFeesSuccess(null)
     setAdjustFeesLoading(true)
@@ -307,7 +315,7 @@ export default function StudentDetailPage() {
       homeworkApi.getStudentActivityRegister(studentId, {
         activity_type: registerFilter !== 'all' ? registerFilter : undefined,
       }).then((r) => r.data),
-    enabled: activeTab === 'Academic Register' && !!studentId,
+    enabled: activeTab === 'Academic Register' && !!studentId && allowHomeworkModule,
     staleTime: 2 * 60 * 1000,
     placeholderData: (prev) => prev,
   })
