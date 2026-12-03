@@ -9,11 +9,11 @@
 #  * @copyright   Copyright (c) 2026 PrathamOne EduOS
 #  * @license     Proprietary
 #  *
-#  * @version     1.201.0
+#  * @version     1.207.0
 #  * @created     2026-12-01
 #  * @updated     2026-12-03
 #  *
-#  * @description Generates tenant-neutral PrathamOne EduOS v1.201.0 Product Brochure (PDF with running headers & footers)
+#  * @description Generates tenant-neutral PrathamOne EduOS v1.207.0 Product Brochure (PDF with running headers & footers) and Executive Deck (PPTX) using brand colors (#1A1A50 / #EB8B3A).
 #  */
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ OFFICIAL_LOGO_SVG = Path(r"F:\Github\webone\public-website\public\brand\prathamo
 OFFICIAL_MARK_SVG = Path(r"F:\Github\webone\public-website\public\brand\prathamone-eduos-mark.svg")
 CODEX_IMG_PATH = Path(r"F:\Github\webone\public-website\public\images\modules\codex.jpg")
 
-PRODUCT_VERSION = "v1.201.0"
+PRODUCT_VERSION = "v1.207.0"
 PDF_FILENAME = f"PrathamOne_EduOS_Product_Brochure_{PRODUCT_VERSION}.pdf"
 PPTX_FILENAME = f"PrathamOne_EduOS_Executive_Deck_{PRODUCT_VERSION}.pptx"
 
@@ -654,8 +654,8 @@ def build_pdf_html() -> str:
   <div class="grid-3">
     <div class="pricing-card">
       <div class="card-tag">Starter Campus</div>
-      <div class="price-val">&#8377;14,999 <span style="font-size:8.5pt;font-weight:500;color:#60627a;">/ year &middot; &#8377;29,999 perpetual</span></div>
-      <p style="font-size:8pt;color:#60627a;">Single campus coaching centres &amp; tuition academies up to 250 active students.</p>
+      <div class="price-val">&#8377;14,999 <span style="font-size:8.5pt;font-weight:500;color:#60627a;">/ year &middot; &#8377;39,999 perpetual</span></div>
+      <p style="font-size:8pt;color:#60627a;">Single campus coaching centres up to 250 active students (or Campus Core at &#8377;9,999/yr &le;150).</p>
       <ul class="compact">
         <li>Up to 250 active students</li>
         <li>Unlimited LAN staff logins</li>
@@ -665,9 +665,9 @@ def build_pdf_html() -> str:
       </ul>
     </div>
     <div class="pricing-card featured">
-      <div class="card-tag">Professional Institute (Recommended)</div>
-      <div class="price-val">&#8377;24,999 <span style="font-size:8.5pt;font-weight:500;color:#60627a;">/ year &middot; &#8377;49,999 perpetual</span></div>
-      <p style="font-size:8pt;color:#60627a;">Growing academies prioritizing privacy, payroll &amp; automated governance.</p>
+      <div class="card-tag">Professional Institute (3-Yr Lock)</div>
+      <div class="price-val">&#8377;24,999 <span style="font-size:8.5pt;font-weight:500;color:#60627a;">/ year &middot; &#8377;69,999 perpetual</span></div>
+      <p style="font-size:8pt;color:#60627a;">Unlimited students, 3-Year Price-Lock &amp; 100% pro-rata Starter upgrade credit.</p>
       <ul class="compact">
         <li>Unlimited active students &amp; staff</li>
         <li>CodeX Numeric Masking &amp; Audit</li>
@@ -677,14 +677,14 @@ def build_pdf_html() -> str:
       </ul>
     </div>
     <div class="pricing-card">
-      <div class="card-tag">Enterprise Network</div>
-      <div class="price-val">Custom <span style="font-size:8.5pt;font-weight:500;color:#60627a;">multi-branch</span></div>
-      <p style="font-size:8pt;color:#60627a;">Multi-city coaching groups needing isolated vault governance.</p>
+      <div class="card-tag">Enterprise Multi-Branch</div>
+      <div class="price-val">&#8377;74,999 <span style="font-size:8.5pt;font-weight:500;color:#60627a;">/ 5-branch &middot; &#8377;19,999/branch</span></div>
+      <p style="font-size:8pt;color:#60627a;">Multi-city coaching groups with HMAC-SHA256 Zero-PII Director Hub sync.</p>
       <ul class="compact">
         <li>Dedicated branch host licensing</li>
-        <li>Consolidated financial reporting templates</li>
+        <li>Consolidated Director Hub Rollup</li>
         <li>Custom print stationery &amp; fee rules</li>
-        <li>Dedicated engineering escalation SLA</li>
+        <li>Dedicated 4-hour engineering SLA</li>
         <li>Staff onboarding workshops</li>
       </ul>
     </div>
@@ -727,7 +727,7 @@ def build_pdf_html() -> str:
 <section class="page">
   <p class="eyebrow">07 &middot; Verified Software Delivery &amp; Direct Support</p>
   <h2>Authenticode-Signed Installer. Non-Destructive Upgrades.</h2>
-  <p class="muted">Every release from v1.195.0 onward (currently <strong>{PRODUCT_VERSION}</strong>) is Authenticode-signed by <strong>PrathamOne Solutions</strong> with published SHA-256 hashes, automated pre-upgrade PostgreSQL snapshots, and zero-touch schema migrations.</p>
+  <p class="muted">Every release from v1.195.0 onward (currently <strong>{PRODUCT_VERSION}</strong>) is Authenticode-signed by <strong>Smritisys &amp; AITDL Networks</strong> with published SHA-256 hashes, automated pre-upgrade PostgreSQL snapshots, and zero-touch schema migrations.</p>
 
   <div class="grid-2">
     <div class="card white navy-left">
@@ -747,7 +747,7 @@ def build_pdf_html() -> str:
       <h3>Windows Publisher Verification</h3>
       <p style="font-size:8.3pt;">Upgrades strictly preserve <code>{{app}}\\data</code> and <code>.env</code>&mdash;never uninstall before upgrading. Verify every download locally using PowerShell:</p>
       <p style="margin:6px 0;"><code>Get-AuthenticodeSignature .\PrathamOne_EduOS_Setup_{PRODUCT_VERSION}.exe</code></p>
-      <p style="font-size:8pt;color:#60627a;margin-top:6px;">Latest Published Release: <strong>{PRODUCT_VERSION}</strong> (30 Nov 2026) &middot; Package: Windows 64-bit Installer (94.81 MiB) &middot; Logs isolated cleanly to <code>%LOCALAPPDATA%\\PrathamOneEduOS\\logs</code>.</p>
+      <p style="font-size:8pt;color:#60627a;margin-top:6px;">Latest Published Release: <strong>{PRODUCT_VERSION}</strong> (3 Dec 2026) &middot; Package: Windows 64-bit Installer (95.09 MiB) &middot; Logs isolated cleanly to <code>%LOCALAPPDATA%\\PrathamOneEduOS\\logs</code>.</p>
     </div>
   </div>
 
@@ -1188,9 +1188,9 @@ def build_pptx(pptx_path: Path) -> None:
     _chrome(s9, prs, "08 · Transparent Pricing & TCO", "Save ₹1.5L–₹2.4L Over 3 Years vs Per-Student Cloud SaaS", "Predictable campus licensing with unlimited staff logins over your local Wi-Fi.", 9, total, logo_w, svg_part, fallback_png)
 
     tiers = [
-        ("Starter Campus", "₹14,999 / yr · ₹29,999 perp.", "Up to 250 active students · Unlimited LAN staff seats · All 33 modules · .edu v3 backups · Daily 8 AM–8 PM IST support.", NAVY, WHITE),
-        ("Professional Institute ★", "₹24,999 / yr · ₹49,999 perp.", "Unlimited students & staff · CodeX Numeric Masking · Teacher Payroll & Maker-Checker · Free Excel migration · Priority setup.", ORANGE, AMBER_BG),
-        ("Enterprise Network", "Custom Multi-Branch", "Multiple campus hosts · Consolidated reporting templates · Custom stationery rules · Dedicated SLA & team workshops.", EMERALD, WHITE),
+        ("Starter Campus", "₹14,999 / yr · ₹39,999 perp.", "Up to 250 active students (or ₹9,999 Core ≤150) · Unlimited LAN staff · All 33 modules · .edu v3 backups · Daily 8 AM–8 PM IST support.", NAVY, WHITE),
+        ("Professional Institute ★", "₹24,999 / yr · ₹69,999 perp.", "Unlimited students & staff · 3-Yr Price Lock · CodeX Masking · Teacher Payroll & Maker-Checker · Free Excel migration.", ORANGE, AMBER_BG),
+        ("Enterprise Multi-Branch", "₹74,999 / 5-Br · ₹19,999/Br", "Multiple campus hosts · HMAC-SHA256 Zero-PII Director Hub sync · Custom stationery · 4-hr priority SLA.", EMERALD, WHITE),
     ]
     for i, (tname, tprice, tdesc, tacc, tbg) in enumerate(tiers):
         _card(s9, 0.6 + i * 4.14, 1.95, 3.85, 2.15, fill=tbg, border=tacc, radius_pt=1.5 if i == 1 else 1.0)
@@ -1226,7 +1226,7 @@ def build_pptx(pptx_path: Path) -> None:
     # -------------------------------------------------------------------------
     s10 = prs.slides.add_slide(blank)
     _chrome(s10, prs, "09 · Get Started Today", "Go Live in 48 Hours & Evaluate Risk-Free Offline", "Includes 30-day offline evaluation trial and isolated PA001-DEMO Training Sandbox.", 10, total, logo_w, svg_part, fallback_png)
-    _feature_card(s10, 0.6, 1.95, 3.85, 2.35, "Day 1 · Setup & Import", "Install Signed EXE & Migrate", "Run PrathamOne_EduOS_Setup_v1.201.0.exe, configure Academic Year & Batches, and import Excel rosters in 1 click.", NAVY)
+    _feature_card(s10, 0.6, 1.95, 3.85, 2.35, "Day 1 · Setup & Import", "Install Signed EXE & Migrate", f"Run PrathamOne_EduOS_Setup_{PRODUCT_VERSION}.exe, configure Academic Year & Batches, and import Excel rosters in 1 click.", NAVY)
     _feature_card(s10, 4.74, 1.95, 3.85, 2.35, "Day 2 · Campus LAN", "Wi-Fi HTTPS & Staff Counters", "Run Install-PrathamOne-SSL.bat on staff laptops, connect reception/cashier PCs, and link QR kiosks.", ORANGE)
     _feature_card(s10, 8.88, 1.95, 3.85, 2.35, "Day 3 · Train & Backup", "PA001-DEMO Lab & .edu v3", "Train staff safely in Training Sandbox mode before live fee collection and schedule encrypted vault backups.", EMERALD)
 
@@ -1236,7 +1236,7 @@ def build_pptx(pptx_path: Path) -> None:
     _tb(s10, 0.95, 5.60, 7.2, 0.90, "Phone / WhatsApp: +91 9323 023 007  ·  +91 9324 117 007  ·  08779-123-007\nEmail: contact@prathamone.com  ·  support@prathamone.com (Daily 8 AM – 8 PM IST)\nPortal & Verified Releases: https://prathamone.com/downloads/", size=10.5, color=RGBColor(225, 228, 244))
 
     _card(s10, 8.45, 4.78, 3.95, 1.70, fill=RGBColor(35, 38, 102), border=RGBColor(95, 102, 168))
-    _tb(s10, 8.65, 4.92, 3.55, 1.45, "CREATED & AUTHORED BY\nSystem Architect: Jawahar R. Mallah\nFounder & MD: Pushpa M\nSmritiSys & AITDL Networks\nRelease: Coaching Institute Edition v1.201.0", size=10, color=WHITE, bold=True)
+    _tb(s10, 8.65, 4.92, 3.55, 1.45, f"CREATED & AUTHORED BY\nSystem Architect: Jawahar R. Mallah\nFounder & MD: Pushpa M\nSmritiSys & AITDL Networks\nRelease: Coaching Institute Edition {PRODUCT_VERSION}", size=10, color=WHITE, bold=True)
 
     prs.save(str(pptx_path))
     fallback_png.unlink(missing_ok=True)
