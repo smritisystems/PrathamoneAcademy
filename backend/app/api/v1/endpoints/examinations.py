@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-26
+#  * @updated     2026-12-03
 #  *
 #  * @description API endpoints for exam creation, marks entry, grading formulas, and report card generation.
 #  */
@@ -20,7 +20,7 @@ import logging
 from typing import Optional, List
 from datetime import date
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -437,6 +437,62 @@ async def get_examination_student_report_card(
             detail=f"Report card for student #{student_id} in exam #{exam_id} could not be generated.",
         )
     return report_card
+
+
+@router.get("/{exam_id}/report-card/{student_id}/pdf")
+async def download_examination_student_report_card_pdf(
+    exam_id: int,
+    student_id: int,
+    scale: Optional[str] = None,
+    effective_inst_id: int = Depends(enforce_institution_access),
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_active_user),
+):
+    """Render and stream an official A4 PDF transcript for a student report card."""
+    from app.services.report_card_pdf_service import (
+        ReportCardPdfService,
+        sanitize_report_card_filename,
+    )
+
+    role = (getattr(current_user, "role", "") or "").strip().lower()
+    if role == "student":
+        if getattr(current_user, "student_id", None) != student_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access forbidden: Students can only download their own report card.",
+            )
+    elif not is_sysadmin(current_user) and role not in EXAM_VIEW_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
+
+    await _authorize_exam_access(db, exam_id, current_user)
+    student = await db.get(Student, student_id)
+    if not student:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Student #{student_id} not found.")
+    check_institution_access(student.institution_id, current_user)
+
+    inst_id = student.institution_id or effective_inst_id or getattr(current_user, "institution_id", 1) or 1
+    report_card = await get_student_report_card(
+        db, exam_id=exam_id, student_id=student_id, institution_id=inst_id, scale=scale
+    )
+    if not report_card:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Report card for student #{student_id} in exam #{exam_id} could not be generated.",
+        )
+
+    pdf_bytes = ReportCardPdfService.generate_report_card_pdf(report_card)
+    filename = sanitize_report_card_filename(
+        report_card["student"].get("full_name", "Student"),
+        report_card["examination"].get("name", "Exam"),
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/{exam_id}/report-cards-batch")

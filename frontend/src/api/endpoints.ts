@@ -81,6 +81,9 @@ import type {
   HousekeepingLogCleanupPreview, HousekeepingLogCleanupExecuteResponse,
   HousekeepingAlertsSummary, HousekeepingAlertNotifyResponse,
   BackupDestination, DestinationTestResult, BackupDispatchResult,
+  BranchDigestItem,
+  BranchDigestIngestPayload,
+  BranchRollupResponse,
   HelpCategory, HelpArticleSummary, HelpArticleDetail, HelpArticleRevision,
   HelpSearchResponse, ContextualHelpResolution, HelpProductAndVersionResponse,
   HelpSystemInfoResponse, HelpLanAccessResponse, SupportRequestItem,
@@ -204,6 +207,17 @@ export const institutionsApi = {
   deactivateBranch: (institutionId: number | string, branchId: number | string) =>
     apiClient.delete<{ status: string; id: number; is_active: boolean }>(
       `/institutions/${institutionId}/branches/${branchId}`
+    ),
+  getBranchRollup: (institutionId: number | string) =>
+    apiClient.get<BranchRollupResponse>(`/institutions/${institutionId}/branch-rollup`),
+  syncLocalBranchDigest: (institutionId: number | string) =>
+    apiClient.post<{ status: string; snapshot: BranchDigestItem }>(
+      `/institutions/${institutionId}/branch-rollup/sync-local`
+    ),
+  ingestBranchDigest: (institutionId: number | string, data: BranchDigestIngestPayload) =>
+    apiClient.post<{ status: string; snapshot: BranchDigestItem }>(
+      `/institutions/${institutionId}/branch-rollup/ingest`,
+      data
     ),
 }
 
@@ -1397,6 +1411,11 @@ export const examinationsApi = {
     apiClient.get<ExamAnalyticsData>(`/examinations/${examId}/analytics`),
   getReportCard: (examId: number | string, studentId: number | string, scale?: string) =>
     apiClient.get<StudentReportCardData>(`/examinations/${examId}/report-card/${studentId}`, { params: scale ? { scale } : undefined }),
+  downloadReportCardPdf: (examId: number | string, studentId: number | string, scale?: string) =>
+    apiClient.get<Blob>(`/examinations/${examId}/report-card/${studentId}/pdf`, {
+      params: scale ? { scale } : undefined,
+      responseType: 'blob',
+    }),
   getBatchReportCards: (examId: number | string, params?: { division_id?: number | string; scale?: string }) =>
     apiClient.get<any>(`/examinations/${examId}/report-cards-batch`, { params }),
   getCumulativeReport: (studentId: number | string, params?: { academic_year_id?: number | string; scale?: string }) =>

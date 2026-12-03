@@ -75,6 +75,33 @@ export default function ReportCardModal({
 
   if (!isOpen) return null
 
+  const fetchReportPdfBlob = async (): Promise<Blob> => {
+    const activeExamId = examId || report?.examination?.id
+    const activeStudentId = studentId || report?.student?.id
+    if (!activeExamId || !activeStudentId) {
+      throw new Error('Missing examination or student reference for PDF export.')
+    }
+    const res = await examinationsApi.downloadReportCardPdf(activeExamId, activeStudentId, scale)
+    return res.data instanceof Blob ? res.data : new Blob([res.data], { type: 'application/pdf' })
+  }
+
+  const handleDownloadPdf = async () => {
+    try {
+      const blob = await fetchReportPdfBlob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      const cleanName = (report?.student?.full_name || 'Student').replace(/[^A-Za-z0-9_-]+/g, '_')
+      a.download = `ReportCard_${cleanName}.pdf`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+    } catch {
+      toast.error('Failed to download Report Card PDF.')
+    }
+  }
+
   const handlePrint = () => {
     openPrint({
       targetElementId: 'printable-report-card',
@@ -135,6 +162,14 @@ export default function ReportCardModal({
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={loading || !report}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold rounded-lg shadow-sm transition disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" /> Download PDF
+            </button>
             <button
               type="button"
               onClick={() => setShowShareModal(true)}
@@ -442,9 +477,13 @@ export default function ReportCardModal({
           onClose={() => setShowShareModal(false)}
           documentType="REPORT_CARD"
           recordId={report.student.id}
+          examId={report.examination.id}
           title={`${report.examination.name} Report Card — ${report.student.full_name}`}
           recipientName={report.student.guardian_name || report.student.full_name}
           recipientPhone={report.student.guardian_phone || ''}
+          cloudFilename={`ReportCard_${(report.student.full_name || 'Student').replace(/[^A-Za-z0-9_-]+/g, '_')}.pdf`}
+          onFetchPdfBlob={fetchReportPdfBlob}
+          onDownload={handleDownloadPdf}
           defaultMessage={`${report.institution.name}: ${report.student.full_name} scored ${report.summary.percentage}% (Grade ${report.summary.grade}, Rank ${report.summary.class_rank}) in ${report.examination.name}.`}
           onPrint={handlePrint}
         />

@@ -11,7 +11,7 @@
  *
  * @version     2.0.0
  * @created     2026-11-05
- * @updated     2026-11-27
+ * @updated     2026-12-03
  *
  * @description Official A5 portrait fee receipt document featuring compact header, transaction metadata,
  */
@@ -605,6 +605,12 @@ export default function PaymentReceiptView({
         recipientPhone={receipt.student_contact || receipt.parent_phone}
         recipientEmail={receipt.student_email}
         defaultMessage={`Dear Parent, official fee receipt #${receipt.receipt_number || ''} for ${receipt.student_name || ''} has been issued by ${branding.appName}.`}
+        cloudFilename={sanitizeReceiptFilename(receipt.student_name, receipt.receipt_number)}
+        onFetchPdfBlob={async () => {
+          const res = await paymentsApi.downloadReceiptPdf(receipt.receipt_number)
+          return new Blob([res.data], { type: 'application/pdf' })
+        }}
+        onDownload={handleDownloadPdf}
         onPrint={handlePrint}
       />
 

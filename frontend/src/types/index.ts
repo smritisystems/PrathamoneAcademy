@@ -3521,6 +3521,7 @@ export interface CommunicationLogsResponse {
 export interface ShareDocumentPayload {
   document_type: string
   record_id: number
+  exam_id?: number
   recipient_name?: string
   recipient_phone?: string
   recipient_email?: string
@@ -6595,6 +6596,56 @@ export interface CatalogueOverviewResponse {
     percentage: number
     steps: CataloguePipelineStep[]
   }
+}
+
+export interface BranchDigestItem {
+  id?: number | null
+  institution_id: number
+  branch_id?: number | null
+  branch_code: string
+  branch_name: string
+  city?: string | null
+  sync_source: 'local_compute' | 'remote_digest' | 'awaiting_digest' | string
+  as_of_date: string
+  active_students: number
+  new_admissions_30d: number
+  total_fees_collected: number
+  total_fees_pending: number
+  today_attendance_pct: number
+  active_staff: number
+  last_backup_at?: string | null
+  synced_at?: string | null
+  status: 'live' | 'synced' | 'stale' | 'pending_sync' | string
+}
+
+export interface BranchDigestIngestPayload {
+  branch_code: string
+  branch_name?: string
+  city?: string
+  as_of_date?: string
+  active_students: number
+  new_admissions_30d: number
+  total_fees_collected: number
+  total_fees_pending: number
+  today_attendance_pct: number
+  active_staff: number
+  last_backup_at?: string | null
+}
+
+export interface BranchRollupResponse {
+  institution_id: number
+  local_digest: BranchDigestItem
+  summary: {
+    total_branches: number
+    synced_branches: number
+    total_active_students: number
+    total_new_admissions_30d: number
+    total_fees_collected: number
+    total_fees_pending: number
+    avg_attendance_pct: number
+    total_active_staff: number
+  }
+  branches: BranchDigestItem[]
 }
 
 

@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-05
-#  * @updated     2026-11-28
+#  * @updated     2026-12-03
 #  *
 #  * @description REST API router for Communication Center, message templates, universal document sharing, delivery tracking, and automated event notifications.
 #  */
@@ -117,6 +117,7 @@ class SendMessageRequest(BaseModel):
 class ShareDocumentRequest(BaseModel):
     document_type: str  # RECEIPT, REPORT_CARD, FEE_STATEMENT, STUDENT_PROFILE, ATTENDANCE_SUMMARY, STAFF_DOCUMENT, FORM
     record_id: int
+    exam_id: Optional[int] = None
     recipient_name: Optional[str] = None
     recipient_phone: Optional[str] = None
     recipient_email: Optional[str] = None
@@ -343,6 +344,7 @@ async def create_document_share_link(
             "token": token_str,
             "document_type": payload.document_type,
             "record_id": payload.record_id,
+            "exam_id": payload.exam_id,
             "expires_at": expires_at.isoformat(),
         }),
         sender_id=current_user.id,
@@ -484,6 +486,69 @@ async def download_shared_document_pdf(
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
                 "X-Receipt-Number": receipt.receipt_number,
+            },
+        )
+
+    if shared.document_type == "REPORT_CARD":
+        from app.models.exam import ExamMark
+        from app.services.exam_reports import get_student_report_card
+        from app.services.report_card_pdf_service import (
+            ReportCardPdfService,
+            sanitize_report_card_filename,
+        )
+
+        # Resolve optional explicit exam_id from matching communication share log
+        exam_id: Optional[int] = None
+        logs_res = await db.execute(
+            select(CommunicationLog)
+            .where(
+                CommunicationLog.institution_id == shared.institution_id,
+                CommunicationLog.channel == "DIRECT_LINK",
+                CommunicationLog.recipient_id == shared.record_id,
+            )
+            .order_by(CommunicationLog.id.desc())
+            .limit(10)
+        )
+        for log_row in logs_res.scalars().all():
+            try:
+                meta = json.loads(log_row.metadata_json or "{}")
+                if meta.get("token") == shared.token and meta.get("exam_id"):
+                    exam_id = int(meta["exam_id"])
+                    break
+            except Exception:
+                continue
+
+        if not exam_id:
+            mark_res = await db.execute(
+                select(ExamMark.examination_id)
+                .where(ExamMark.student_id == shared.record_id)
+                .order_by(ExamMark.id.desc())
+                .limit(1)
+            )
+            exam_id = mark_res.scalar_one_or_none()
+
+        if not exam_id:
+            raise HTTPException(status_code=404, detail="Associated examination marks not found for report card.")
+
+        report_card = await get_student_report_card(
+            db, exam_id=exam_id, student_id=shared.record_id, institution_id=shared.institution_id
+        )
+        if not report_card:
+            raise HTTPException(status_code=404, detail="Associated student report card could not be generated.")
+
+        pdf_bytes = ReportCardPdfService.generate_report_card_pdf(report_card)
+        filename = sanitize_report_card_filename(
+            report_card["student"].get("full_name", "Student"),
+            report_card["examination"].get("name", "Exam"),
+        )
+        shared.view_count += 1
+        await db.commit()
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
             },
         )
 

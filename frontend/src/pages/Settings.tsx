@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-05
- * @updated     2026-11-28
+ * @updated     2026-12-03
  *
  * @description Comprehensive Institute Settings & Configuration Workspace for branding, defaults, lookups, and governance.
  */
@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import NavigationSettingsPanel from '../components/settings/NavigationSettingsPanel'
 import DeviceBindingSettingsPanel from '../components/settings/DeviceBindingSettingsPanel'
+import BranchRollupPanel from '../components/BranchRollupPanel'
 import { settingsApi, institutionsApi } from '../api/endpoints'
 import type {
   InstituteProfile, InstitutionBranch, LookupItem, LookupsResponse, SettingAuditLogItem, AllSettingsState
@@ -1561,6 +1562,7 @@ export default function Settings() {
 
                       {/* Branches Sub-tab */}
                       {profileSubTab === 'branches' && (
+                        <div className="space-y-4">
                         <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-2xs space-y-4 max-w-3xl">
                           <div className="flex items-center justify-between border-b border-gray-100 pb-2">
                             <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
@@ -1641,6 +1643,8 @@ export default function Settings() {
                               ))}
                             </div>
                           )}
+                        </div>
+                        <BranchRollupPanel institutionId={profile.id || 1} />
                         </div>
                       )}
 

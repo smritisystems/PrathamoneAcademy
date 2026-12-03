@@ -11,15 +11,16 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-28
+#  * @updated     2026-12-03
 #  *
-#  * @description API endpoints for multi-branch institute profile configuration and campus metadata.
+#  * @description API endpoints for multi-branch institute profile configuration, campus metadata, and director branch KPI rollup.
 #  */
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import Optional
+from pydantic import BaseModel, Field
 from app.core.config import PRODUCT_APP_ICON_URL
 from app.core.database import get_db
 from app.core.deps import get_current_active_user, require_role, is_sysadmin, check_institution_access
@@ -29,6 +30,7 @@ from app.models.board import Board
 from app.models.standard import Standard
 from app.models.subject import CanonicalSubject
 from app.models.settings import InstitutionSetting
+from app.services import branch_rollup_service
 from app.services.institution_profile_service import (
     apply_validated_profile_updates,
     compute_profile_completeness,
@@ -468,6 +470,60 @@ async def deactivate_institution_branch(
     )
     await db.commit()
     return {"status": "success", "id": branch_id, "is_active": False}
+
+
+class BranchDigestIngestPayload(BaseModel):
+    branch_code: str = Field(..., min_length=1, max_length=50)
+    branch_name: Optional[str] = Field(default=None, max_length=150)
+    city: Optional[str] = Field(default=None, max_length=100)
+    as_of_date: Optional[str] = Field(default=None, max_length=20)
+    active_students: int = Field(default=0, ge=0)
+    new_admissions_30d: int = Field(default=0, ge=0)
+    total_fees_collected: float = Field(default=0.0, ge=0.0)
+    total_fees_pending: float = Field(default=0.0, ge=0.0)
+    today_attendance_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    active_staff: int = Field(default=0, ge=0)
+    last_backup_at: Optional[str] = Field(default=None, max_length=64)
+
+
+@router.get("/{institution_id}/branch-rollup")
+async def get_institution_branch_rollup(
+    institution_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role("superadmin", "sysadmin", "super_admin", "admin", "principal")),
+):
+    check_institution_access(institution_id, current_user)
+    return await branch_rollup_service.get_director_branch_rollup(db, institution_id)
+
+
+@router.post("/{institution_id}/branch-rollup/sync-local")
+async def sync_institution_local_branch_digest(
+    institution_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role("superadmin", "sysadmin", "super_admin", "admin", "principal")),
+):
+    check_institution_access(institution_id, current_user)
+    snapshot = await branch_rollup_service.sync_local_branch_digest(db, institution_id)
+    return {"status": "success", "snapshot": snapshot}
+
+
+@router.post("/{institution_id}/branch-rollup/ingest")
+async def ingest_satellite_branch_digest(
+    institution_id: int,
+    payload: BranchDigestIngestPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role("superadmin", "sysadmin", "super_admin", "admin", "principal")),
+):
+    check_institution_access(institution_id, current_user)
+    try:
+        snapshot = await branch_rollup_service.upsert_branch_digest(
+            db,
+            institution_id,
+            {**payload.model_dump(), "sync_source": "remote_digest"},
+        )
+        return {"status": "success", "snapshot": snapshot}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @public_router.get("/public/notices")

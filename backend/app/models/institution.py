@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-27
+#  * @updated     2026-12-03
 #  *
 #  * @description SQLAlchemy models for the canonical Institution master and normalized InstitutionBranch child entities.
 #  */
@@ -19,7 +19,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.config import PRODUCT_APP_ICON_URL
@@ -147,3 +147,44 @@ class InstitutionBranch(Base):
     )
 
     institution: Mapped["Institution"] = relationship("Institution", back_populates="branches")
+
+
+class BranchDigestSnapshot(Base):
+    """Aggregate KPI snapshot (zero raw student PII) for multi-branch director cloud rollup."""
+
+    __tablename__ = "branch_digest_snapshots"
+    __table_args__ = (
+        UniqueConstraint("institution_id", "branch_code", name="uq_branch_digest_inst_code"),
+        Index("ix_branch_digest_inst_id", "institution_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    institution_id: Mapped[int] = mapped_column(
+        ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False
+    )
+    branch_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("institution_branches.id", ondelete="SET NULL"), nullable=True
+    )
+    branch_code: Mapped[str] = mapped_column(String(50), nullable=False)
+    branch_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    city: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    sync_source: Mapped[str] = mapped_column(String(30), default="local_compute", nullable=False)
+    as_of_date: Mapped[str] = mapped_column(String(20), nullable=False)
+    active_students: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    new_admissions_30d: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_fees_collected: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    total_fees_pending: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    today_attendance_pct: Mapped[float] = mapped_column(default=0.0, nullable=False)
+    active_staff: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_backup_at: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    synced_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )

@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-05
- * @updated     2026-11-18
+ * @updated     2026-12-03
  *
  * @description Universal Sharing Action modal supporting WhatsApp, Email, SMS, expiring secure links, PDF download, and printing.
  */
@@ -25,17 +25,21 @@ import { communicationApi } from '../api/endpoints'
 import type { ShareDocumentResponse } from '../types'
 import { useBranding, PRINT_SHARE_BRANDING } from '../config/branding'
 import { PrintBrandingFooter } from './PrintDocumentBranding'
+import { publishEncryptedParentSnapshot } from '../utils/cloudSnapshotRelay'
 
 export interface ShareModalProps {
   isOpen: boolean
   onClose: () => void
   documentType: 'RECEIPT' | 'REPORT_CARD' | 'FEE_STATEMENT' | 'STUDENT_PROFILE' | 'ATTENDANCE_SUMMARY' | 'STAFF_DOCUMENT' | 'FORM' | string
   recordId: number | string
+  examId?: number
   title: string
   recipientName?: string
   recipientPhone?: string
   recipientEmail?: string
   defaultMessage?: string
+  cloudFilename?: string
+  onFetchPdfBlob?: () => Promise<Blob>
   onPrint?: () => void
   onDownload?: () => void
 }
@@ -45,11 +49,14 @@ export default function ShareModal({
   onClose,
   documentType,
   recordId,
+  examId,
   title,
   recipientName = '',
   recipientPhone = '',
   recipientEmail = '',
   defaultMessage = '',
+  cloudFilename,
+  onFetchPdfBlob,
   onPrint,
   onDownload,
 }: ShareModalProps) {
@@ -71,6 +78,8 @@ export default function ShareModal({
   const [loading, setLoading] = useState<boolean>(false)
   const [shareData, setShareData] = useState<ShareDocumentResponse | null>(null)
   const [copied, setCopied] = useState<boolean>(false)
+  const [cloudLink, setCloudLink] = useState<string>('')
+  const [cloudUploading, setCloudUploading] = useState<boolean>(false)
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
 
   // Synchronize initial prop values
@@ -81,6 +90,7 @@ export default function ShareModal({
       setName(recipientName || '')
       setFeedback(null)
       setCopied(false)
+      setCloudLink('')
 
       const initialText =
         defaultMessage ||
@@ -98,6 +108,7 @@ export default function ShareModal({
       const res = await communicationApi.shareDocument({
         document_type: documentType,
         record_id: typeof recordId === 'number' ? recordId : parseInt(recordId as string) || 1,
+        exam_id: examId,
         recipient_name: name || undefined,
         recipient_phone: phone || undefined,
         recipient_email: email || undefined,
@@ -128,6 +139,37 @@ export default function ShareModal({
     setTimeout(() => setCopied(false), 3000)
   }
 
+  const handlePublishCloudRelay = async (): Promise<string | null> => {
+    if (!onFetchPdfBlob) return null
+    try {
+      setCloudUploading(true)
+      const blob = await onFetchPdfBlob()
+      const uploaded = await publishEncryptedParentSnapshot({
+        blob,
+        docType: documentType,
+        filename: cloudFilename || `${documentType.toLowerCase()}_${recordId}.pdf`,
+        expiresInHours: expiryHours,
+      })
+      setCloudLink(uploaded.shareUrl)
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(uploaded.shareUrl).catch(() => {})
+      }
+      setFeedback({
+        type: 'success',
+        message: 'Off-campus Zero-Knowledge encrypted parent link created and copied (decryption key remains strictly in URL fragment).',
+      })
+      return uploaded.shareUrl
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        message: err?.message || 'Could not publish encrypted cloud snapshot (check internet connection).',
+      })
+      return null
+    } finally {
+      setCloudUploading(false)
+    }
+  }
+
   // WhatsApp Send / Open
   const handleWhatsAppSend = async () => {
     if (!phone) {
@@ -137,7 +179,11 @@ export default function ShareModal({
 
     try {
       setLoading(true)
-      const linkSnippet = shareData?.share_url ? `\nSecure Link: ${window.location.origin}${shareData.share_url}` : ''
+      const linkSnippet = cloudLink
+        ? `\nParent View Link (Works Off-Campus): ${cloudLink}`
+        : shareData?.share_url
+        ? `\nSecure Link: ${window.location.origin}${shareData.share_url}`
+        : ''
       const finalMsg = `${customMessage}${linkSnippet}\n\n— ${PRINT_SHARE_BRANDING.text}`
 
       // Call API to record dispatch in audit logs
@@ -511,6 +557,45 @@ export default function ShareModal({
                   />
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Off-Campus Zero-Knowledge Cloud Relay Panel (Track A) */}
+          {onFetchPdfBlob && (
+            <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-bold text-indigo-950">Off-Campus Parent Cloud Link (Zero-Knowledge E2EE)</span>
+                  <p className="text-[11px] text-indigo-800/90 mt-0.5">
+                    Encrypts the PDF locally in your browser with AES-256-GCM before uploading so parents can open it from home even without campus Wi-Fi.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handlePublishCloudRelay}
+                  disabled={cloudUploading || loading}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition disabled:opacity-50"
+                >
+                  {cloudUploading ? 'Encrypting & Publishing...' : cloudLink ? 'Refresh Cloud Link' : 'Generate Off-Campus Link'}
+                </button>
+              </div>
+              {cloudLink && (
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    readOnly
+                    value={cloudLink}
+                    className="flex-1 px-2.5 py-1.5 bg-white border border-indigo-200 rounded-lg font-mono text-[11px] text-slate-800"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => navigator.clipboard?.writeText(cloudLink)}
+                    className="px-2.5 py-1.5 bg-white border border-indigo-300 rounded-lg text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100"
+                  >
+                    Copy
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

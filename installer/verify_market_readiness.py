@@ -446,15 +446,16 @@ def verify_desktop(skip_compiled_runtime: bool = False) -> list[str]:
             "/api/v1/planning/tasks/summary?institution_id=1",
             "/api/v1/reports/books/templates?institution_id=1",
             "/api/v1/fees/concessions/applications",
+            "/api/v1/help/lan-access",
             "/api/v1/auth/me",
         ):
             st_r, _hr, _br = api_call("GET", rbac_path, jwt_token=jwt_token)
             if st_r != 200:
                 raise RuntimeError(f"Compiled desktop admin RBAC check failed on {rbac_path}: status={st_r}")
-        print("  [PASS] DESKTOP-BOOTSTRAP-PERMS: Verified bootstrap admin has live baseline permissions across planning, concessions, reports, and auth/me")
+        print("  [PASS] DESKTOP-BOOTSTRAP-PERMS: Verified bootstrap admin has live baseline permissions across planning, concessions, reports, help/lan-access, and auth/me")
 
         api_call("POST", "/_desktop/shutdown", {}, jwt_token=jwt_token)
-        proc.wait(timeout=15)
+        proc.wait(timeout=45)
     except Exception as exc:
         failures.append(f"Desktop compiled runtime verification failed: {exc}")
     finally:

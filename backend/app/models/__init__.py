@@ -11,12 +11,12 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-29
+#  * @updated     2026-12-03
 #  *
 #  * @description SQLAlchemy ORM models package exporting all database entity definitions.
 #  */
 
-from app.models.institution import Institution, InstitutionBranch
+from app.models.institution import Institution, InstitutionBranch, BranchDigestSnapshot
 from app.models.academic_year import AcademicYear
 from app.models.board import Board
 from app.models.user import User, Role, Permission, AuditLog, RevokedToken
