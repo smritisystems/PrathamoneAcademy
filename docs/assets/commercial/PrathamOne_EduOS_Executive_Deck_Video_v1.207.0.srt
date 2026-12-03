@@ -1,39 +1,39 @@
 1
-00:00:00,000 --> 00:00:23,740
+00:00:00,000 --> 00:00:23,680
 Running a coaching institute shouldn't mean handing your most valuable asset, your student leads and fee records, to an external cloud vendor. Introducing PrathamOne EduOS version 1.207.0, the Campus-First Operating System engineered for Indian coaching institutes by SmritiSys and AITDL Networks.
 
 2
-00:00:23,740 --> 00:00:53,150
+00:00:23,680 --> 00:00:52,900
 Think about what happens with typical multi-tenant cloud software. Your enquiries sit on third-party servers, counsellors can export student phone lists in seconds, an internet drop freezes reception billing, and delayed payments can lock your account. With PrathamOne EduOS, everything runs 100 percent on your campus Windows PC, giving you complete physical data ownership forever.
 
 3
-00:00:53,150 --> 00:01:19,030
+00:00:52,900 --> 00:01:18,640
 Just one signed Windows desktop powers your entire coaching centre over your existing campus Wi-Fi router at under five milliseconds, without external broadband. Counsellors, cashiers, and faculty open Chrome, Edge, or the desktop app simultaneously from their own laptops or tablets, with zero per-user seat fees.
 
 4
-00:01:19,030 --> 00:01:45,530
+00:01:18,640 --> 00:01:44,980
 Thirty-three deeply connected workspaces operate on one canonical record, what we call Single Source of Truth. From your nine-tab Admissions CRM and offline Digital Library packs, to interactive EduBoard classrooms, QR attendance, negative-marking exams, and SmritiBooks financial ledgers, every department stays aligned automatically.
 
 5
-00:01:45,530 --> 00:02:12,300
+00:01:44,980 --> 00:02:11,580
 Worried about staff poaching student inquiries or silent fee edits? CodeX Privacy Studio masks contact numbers across daily screens unless unlocked with an authorized PIN. Combined with default View-First protection, seven-table permanent delete blocks, and daily cash drawer denomination closing, internal leakage and cash fraud stop.
 
 6
-00:02:12,300 --> 00:02:39,790
+00:02:11,580 --> 00:02:38,900
 Every backup encrypts student, academic, and ledger records into a triple-key AES-256-GCM edu-v3 vault directly on your drive or USB stick. All four executables are Authenticode-signed, with automatic pre-upgrade database snapshots, keeping minor student data strictly on-campus and DPDP Act compliant by design.
 
 7
-00:02:39,790 --> 00:03:04,660
+00:02:38,900 --> 00:03:03,630
 Already maintaining batches in Excel spreadsheets or a legacy cloud CRM? Simply upload your XLSX or CSV register. PrathamOne's smart parser validates ten-digit Indian mobile numbers, detects duplicate entries, and converts pending fee installments in fifteen minutes with complimentary engineering review.
 
 8
-00:03:04,660 --> 00:03:27,610
+00:03:03,630 --> 00:03:26,470
 Whether you run Class 8 to 12 CBSE, ICSE, or State Board foundation courses, competitive NEET and JEE test-prep academies with dynamic percentile reshuffling, or Commerce and CA institutes needing lecture-wise visiting faculty payroll, PrathamOne is pre-configured right out of the box.
 
 9
-00:03:27,610 --> 00:04:03,620
+00:03:26,470 --> 00:04:02,220
 Best of all, pay zero per-student cloud tax. Starter Campus is 14,999 rupees per year for up to 250 students, or 39,999 perpetual. Professional Unlimited, including a 3-Year Rate Lock and full pro-rata upgrade credit, is 24,999 rupees per year or 69,999 perpetual, saving 1.5 to 2.4 Lakh rupees over three years.
 
 10
-00:04:03,620 --> 00:04:30,920
+00:04:02,220 --> 00:04:29,350
 Get started in 48 hours with our free 30-day offline evaluation and safe PA001-DEMO training sandbox. Download directly from prathamone.com, or call and WhatsApp 9323 023 007 for a live 15-minute Wi-Fi-off walkthrough. PrathamOne EduOS: Coaching Management, Simplified.

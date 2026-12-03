@@ -1,0 +1,39 @@
+1
+00:00:00,000 --> 00:00:29,360
+Namaskar Coaching Directors! Institute chalane ka matlab yeh nahi ki aap apne sabse keemti student leads aur fees records kisi baahar ke cloud vendor ke server par rakh dein. Miliye PrathamOne EduOS version 1.207.0 se — India ka pehla Campus-First Operating System, jo 100 percent aapke apne campus PC par chalta hai.
+
+2
+00:00:29,360 --> 00:00:58,720
+Zara sochiye, aam cloud software mein kya dikkat aati hai? Aapki enquiries kisi third-party server par rehti hain, staff Excel sheet export karke phone numbers le ja sakta hai, aur internet band hote hi reception billing ruk jaati hai. PrathamOne EduOS mein aapka poora data hamesha ke liye aapke apne Windows PC par safe rehta hai.
+
+3
+00:00:58,720 --> 00:01:23,520
+Sirf ek Windows PC aapke poore coaching centre ko aapke existing Wi-Fi router ke through 5 millisecond se kam speed par chala deta hai, bina internet ke bhi! Counsellors, cashiers aur teachers apne laptops ya tablets par Chrome ya Edge se bina kisi extra per-user charge ke kaam kar sakte hain.
+
+4
+00:01:23,520 --> 00:01:49,500
+Ismein milte hain 33 connected modules, ek hi Single Source of Truth record par. Nine-tab Admissions CRM aur offline Digital Library se lekar, interactive EduBoard classroom teaching, QR attendance, negative marking exams aur SmritiBooks accounts tak — har department automatically sync rehta hai.
+
+5
+00:01:49,500 --> 00:02:18,360
+Kya aapko staff ke student numbers leak karne ya fees entries chhedne ka dar rehta hai? PrathamOne ka CodeX Privacy Studio daily screens par phone numbers ko mask rakhta hai, jo sirf PIN se unlock hote hain. Saath hi default View-First mode, 7-table delete lock aur daily cash drawer counting se cash fraud bilkul band ho jaata hai.
+
+6
+00:02:18,360 --> 00:02:45,660
+Har backup triple-key AES-256-GCM encryption ke saath aapki pen drive ya hard disk par .edu v3 vault mein save hota hai. Saare executables Authenticode-signed hain, aur upgrade ke waqt automatic database snapshot banta hai — yaani aapka institute by-design DPDP Act compliant rehta hai.
+
+7
+00:02:45,660 --> 00:03:12,310
+Agar aapka data abhi Excel ya kisi purane software mein hai, toh ghabrane ki zaroorat nahi! Bas apni XLSX ya CSV file upload kijiye. Hamara smart parser 10-digit mobile numbers verify karke, duplicates hata kar, sirf 15 minute mein aapke pending fees aur batches live kar deta hai.
+
+8
+00:03:12,310 --> 00:03:36,490
+Chahe aap Class 8 se 12 CBSE, ICSE aur State Boards chalate hon, NEET aur JEE ki test-prep coaching jahan plus-4 minus-1 aur percentile ranking chahiye, ya Commerce aur CA classes jahan per-lecture faculty payroll calculate karna ho — PrathamOne pehle din se ready milta hai.
+
+9
+00:03:36,490 --> 00:04:14,180
+Sabse badi baat: har student par cloud ka kiraya dena band! Starter Campus sirf 14,999 rupaye saalana 250 students tak, ya 39,999 perpetual. Aur Professional Unlimited, 3-Year Price Lock ke saath, sirf 24,999 rupaye saalana ya 69,999 perpetual — yaani 3 saal mein 1.5 se 2.4 Lakh rupaye ki seedhi bachat!
+
+10
+00:04:14,180 --> 00:04:42,870
+Aaj hi prathamone.com se 30-day offline evaluation aur PA001-DEMO training sandbox download karein. Ya 9323 023 007 par call ya WhatsApp karke hamare engineer se live call par Wi-Fi band karwa kar 15 minute ka demo dekhein! PrathamOne EduOS: Coaching Management, Simplified.
