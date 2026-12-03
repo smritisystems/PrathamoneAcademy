@@ -17,9 +17,12 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react'
-import { Building2, RefreshCw, Download, Upload, CheckCircle2, Clock, AlertCircle } from 'lucide-react'
+import {
+  Building2, RefreshCw, Download, Upload, CheckCircle2, Clock, AlertCircle,
+  Cloud, Send, Settings2, Lock
+} from 'lucide-react'
 import { institutionsApi } from '../api/endpoints'
-import type { BranchRollupResponse } from '../types'
+import type { BranchRollupResponse, BranchRollupSyncConfig } from '../types'
 import toast from 'react-hot-toast'
 
 interface BranchRollupPanelProps {
@@ -36,16 +39,35 @@ function formatInr(amount: number): string {
 
 export default function BranchRollupPanel({ institutionId }: BranchRollupPanelProps) {
   const [rollup, setRollup] = useState<BranchRollupResponse | null>(null)
+  const [hubConfig, setHubConfig] = useState<BranchRollupSyncConfig | null>(null)
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const [importing, setImporting] = useState(false)
+  const [pushingHub, setPushingHub] = useState(false)
+  const [savingHub, setSavingHub] = useState(false)
+  const [showHubSettings, setShowHubSettings] = useState(false)
+  const [hubUrl, setHubUrl] = useState('')
+  const [hubSecret, setHubSecret] = useState('')
+  const [autoSyncEnabled, setAutoSyncEnabled] = useState(false)
+  const [syncIntervalHours, setSyncIntervalHours] = useState(6)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const loadRollup = async () => {
     try {
       setLoading(true)
-      const res = await institutionsApi.getBranchRollup(institutionId)
+      const [res, cfgRes] = await Promise.all([
+        institutionsApi.getBranchRollup(institutionId),
+        institutionsApi.getBranchRollupConfig
+          ? institutionsApi.getBranchRollupConfig(institutionId).catch(() => null)
+          : Promise.resolve(null),
+      ])
       setRollup(res.data)
+      if (cfgRes?.data) {
+        setHubConfig(cfgRes.data)
+        setHubUrl(cfgRes.data.hub_url || '')
+        setAutoSyncEnabled(Boolean(cfgRes.data.auto_sync_enabled))
+        setSyncIntervalHours(cfgRes.data.sync_interval_hours || 6)
+      }
     } catch {
       setRollup(null)
     } finally {
@@ -105,6 +127,47 @@ export default function BranchRollupPanel({ institutionId }: BranchRollupPanelPr
     }
   }
 
+  const handleSaveHubConfig = async (e: React.FormEvent) => {
+    e.preventDefault()
+    try {
+      setSavingHub(true)
+      const payload: {
+        hub_url: string
+        auto_sync_enabled: boolean
+        sync_interval_hours: number
+        hub_sync_secret?: string
+      } = {
+        hub_url: hubUrl.trim(),
+        auto_sync_enabled: autoSyncEnabled,
+        sync_interval_hours: syncIntervalHours,
+      }
+      if (hubSecret.trim()) {
+        payload.hub_sync_secret = hubSecret.trim()
+      }
+      const res = await institutionsApi.updateBranchRollupConfig(institutionId, payload)
+      setHubConfig(res.data)
+      setHubSecret('')
+      toast.success('Director Cloud Hub auto-sync settings saved.')
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to save Director Hub settings.')
+    } finally {
+      setSavingHub(false)
+    }
+  }
+
+  const handlePushToHubNow = async () => {
+    try {
+      setPushingHub(true)
+      const res = await institutionsApi.pushBranchDigestToHub(institutionId)
+      toast.success(`Live Zero-PII KPI digest pushed (${res.data.branch_code}).`)
+      await loadRollup()
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Failed to push KPI digest to Director Hub.')
+    } finally {
+      setPushingHub(false)
+    }
+  }
+
   const summary = rollup?.summary
 
   return (
@@ -151,6 +214,28 @@ export default function BranchRollupPanel({ institutionId }: BranchRollupPanelPr
             <Upload className="w-3.5 h-3.5" />
             <span>{importing ? 'Importing...' : 'Import Branch JSON'}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setShowHubSettings((prev) => !prev)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Settings2 className="w-3.5 h-3.5 text-primary-600" />
+            <span>Hub Auto-Sync</span>
+            {hubConfig?.auto_sync_enabled && (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="Scheduled Hub Sync Active" />
+            )}
+          </button>
+          {hubConfig?.hub_url && (
+            <button
+              type="button"
+              onClick={handlePushToHubNow}
+              disabled={pushingHub}
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{pushingHub ? 'Pushing...' : 'Push Live to Hub'}</span>
+            </button>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -160,6 +245,100 @@ export default function BranchRollupPanel({ institutionId }: BranchRollupPanelPr
           />
         </div>
       </div>
+
+      {showHubSettings && (
+        <form
+          onSubmit={handleSaveHubConfig}
+          data-testid="branch-hub-sync-panel"
+          className="rounded-lg border border-slate-200 bg-slate-50/80 p-3.5 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+              <Cloud className="w-4 h-4 text-primary-600" />
+              <span>Unattended Director Hub Auto-Sync (HMAC-SHA256)</span>
+            </div>
+            {hubConfig?.last_push_at && (
+              <span className="text-[10px] font-mono text-slate-500">
+                Last Push: {new Date(hubConfig.last_push_at).toLocaleString()} ({hubConfig.last_push_status || 'ok'})
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-slate-600 mb-1">
+                Director Hub Webhook URL
+              </label>
+              <input
+                type="url"
+                value={hubUrl}
+                onChange={(e) => setHubUrl(e.target.value)}
+                placeholder="https://hq.institute.com/api/v1/institutions/1/branch-rollup/webhook-ingest"
+                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-primary-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold uppercase text-slate-600 mb-1 flex items-center gap-1">
+                <Lock className="w-3 h-3 text-slate-400" /> Shared HMAC Secret
+              </label>
+              <input
+                type="password"
+                value={hubSecret}
+                onChange={(e) => setHubSecret(e.target.value)}
+                placeholder={
+                  hubConfig?.has_hub_secret
+                    ? 'Encrypted secret configured (enter to rotate)'
+                    : 'Enter shared HMAC-SHA256 secret'
+                }
+                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-primary-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoSyncEnabled}
+                  onChange={(e) => setAutoSyncEnabled(e.target.checked)}
+                  className="rounded border-slate-300 text-primary-600 focus:ring-primary-500"
+                />
+                <span>Enable Scheduled Push</span>
+              </label>
+              <div className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                <span>Every</span>
+                <select
+                  value={syncIntervalHours}
+                  onChange={(e) => setSyncIntervalHours(Number(e.target.value) || 6)}
+                  className="rounded border border-slate-300 bg-white px-2 py-1 text-xs font-mono text-slate-800"
+                >
+                  <option value={1}>1h</option>
+                  <option value={3}>3h</option>
+                  <option value={6}>6h</option>
+                  <option value={12}>12h</option>
+                  <option value={24}>24h</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {hubConfig?.last_push_error && (
+                <span className="text-[10px] text-rose-600 truncate max-w-[220px]" title={hubConfig.last_push_error}>
+                  {hubConfig.last_push_error}
+                </span>
+              )}
+              <button
+                type="submit"
+                disabled={savingHub}
+                className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <span>{savingHub ? 'Saving...' : 'Save Hub Config'}</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
 
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">

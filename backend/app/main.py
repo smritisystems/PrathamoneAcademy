@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-29
+#  * @updated     2026-12-03
 #  *
 #  * @description FastAPI application entry point, CORS middleware, exception handlers, and v1 router mounting.
 #  */
@@ -213,11 +213,16 @@ async def on_startup():
         except Exception:
             pass
 
-    # Launch autonomous operational task sync daemon
+    # Launch autonomous operational task sync daemon + optional branch rollup auto-sync daemon
     import asyncio
     try:
         from app.services.auto_task_service import run_daily_autonomous_sync_daemon
         asyncio.create_task(run_daily_autonomous_sync_daemon())
+    except Exception:
+        pass
+    try:
+        from app.services.branch_rollup_service import run_branch_rollup_auto_sync_daemon
+        asyncio.create_task(run_branch_rollup_auto_sync_daemon())
     except Exception:
         pass
 

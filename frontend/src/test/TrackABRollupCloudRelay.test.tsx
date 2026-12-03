@@ -27,6 +27,9 @@ vi.mock('../api/endpoints', () => ({
     getBranchRollup: vi.fn(),
     syncLocalBranchDigest: vi.fn(),
     ingestBranchDigest: vi.fn(),
+    getBranchRollupConfig: vi.fn(),
+    updateBranchRollupConfig: vi.fn(),
+    pushBranchDigestToHub: vi.fn(),
   },
 }))
 
@@ -102,6 +105,39 @@ describe('Track A Cloud Relay & Track B Multi-Branch Rollup', () => {
       data: { status: 'success', snapshot: { branch_code: 'MAIN' } },
     } as any)
 
+    vi.mocked(institutionsApi.getBranchRollupConfig).mockResolvedValue({
+      data: {
+        institution_id: 1,
+        hub_url: 'https://hq.institute.com/api/v1/institutions/1/branch-rollup/webhook-ingest',
+        auto_sync_enabled: true,
+        sync_interval_hours: 6,
+        has_hub_secret: true,
+        last_push_at: null,
+        last_push_status: 'idle',
+        last_push_error: null,
+      },
+    } as any)
+
+    vi.mocked(institutionsApi.updateBranchRollupConfig).mockResolvedValue({
+      data: {
+        institution_id: 1,
+        hub_url: 'https://hq.institute.com/api/v1/institutions/1/branch-rollup/webhook-ingest',
+        auto_sync_enabled: true,
+        sync_interval_hours: 6,
+        has_hub_secret: true,
+        last_push_status: 'idle',
+      },
+    } as any)
+
+    vi.mocked(institutionsApi.pushBranchDigestToHub).mockResolvedValue({
+      data: {
+        status: 'success',
+        pushed_at: '2026-12-03T04:15:00Z',
+        branch_code: 'MAIN',
+        hub_status_code: 200,
+      },
+    } as any)
+
     render(<BranchRollupPanel institutionId={1} />)
 
     expect(await screen.findByTestId('branch-rollup-panel')).toBeTruthy()
@@ -112,6 +148,19 @@ describe('Track A Cloud Relay & Track B Multi-Branch Rollup', () => {
     fireEvent.click(screen.getByText('Sync This Branch'))
     await waitFor(() => {
       expect(institutionsApi.syncLocalBranchDigest).toHaveBeenCalledWith(1)
+    })
+
+    fireEvent.click(screen.getByText('Hub Auto-Sync'))
+    expect(await screen.findByTestId('branch-hub-sync-panel')).toBeTruthy()
+
+    fireEvent.click(screen.getByText('Save Hub Config'))
+    await waitFor(() => {
+      expect(institutionsApi.updateBranchRollupConfig).toHaveBeenCalledOnce()
+    })
+
+    fireEvent.click(screen.getByText('Push Live to Hub'))
+    await waitFor(() => {
+      expect(institutionsApi.pushBranchDigestToHub).toHaveBeenCalledWith(1)
     })
   })
 

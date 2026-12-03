@@ -6648,5 +6648,23 @@ export interface BranchRollupResponse {
   branches: BranchDigestItem[]
 }
 
+export interface BranchRollupSyncConfig {
+  institution_id: number
+  hub_url: string
+  auto_sync_enabled: boolean
+  sync_interval_hours: number
+  has_hub_secret: boolean
+  last_push_at?: string | null
+  last_push_status?: string
+  last_push_error?: string | null
+}
+
+export interface BranchRollupSyncConfigPayload {
+  hub_url?: string
+  hub_sync_secret?: string
+  auto_sync_enabled?: boolean
+  sync_interval_hours?: number
+}
+
 
 

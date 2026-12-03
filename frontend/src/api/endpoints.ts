@@ -84,6 +84,8 @@ import type {
   BranchDigestItem,
   BranchDigestIngestPayload,
   BranchRollupResponse,
+  BranchRollupSyncConfig,
+  BranchRollupSyncConfigPayload,
   HelpCategory, HelpArticleSummary, HelpArticleDetail, HelpArticleRevision,
   HelpSearchResponse, ContextualHelpResolution, HelpProductAndVersionResponse,
   HelpSystemInfoResponse, HelpLanAccessResponse, SupportRequestItem,
@@ -218,6 +220,14 @@ export const institutionsApi = {
     apiClient.post<{ status: string; snapshot: BranchDigestItem }>(
       `/institutions/${institutionId}/branch-rollup/ingest`,
       data
+    ),
+  getBranchRollupConfig: (institutionId: number | string) =>
+    apiClient.get<BranchRollupSyncConfig>(`/institutions/${institutionId}/branch-rollup/config`),
+  updateBranchRollupConfig: (institutionId: number | string, data: BranchRollupSyncConfigPayload) =>
+    apiClient.put<BranchRollupSyncConfig>(`/institutions/${institutionId}/branch-rollup/config`, data),
+  pushBranchDigestToHub: (institutionId: number | string) =>
+    apiClient.post<{ status: string; pushed_at: string; branch_code: string; hub_status_code: number }>(
+      `/institutions/${institutionId}/branch-rollup/push-hub`
     ),
 }
 
@@ -535,6 +545,8 @@ export const studentsApi = {
     apiClient.get<StudentLifecycleHistoryResponse>(`/students/${id}/lifecycle-history`),
   getProfile: (id: number | string) =>
     apiClient.get<StudentAdminProfile>(`/students/${id}/profile`),
+  downloadStatementPdf: (id: number | string) =>
+    apiClient.get<Blob>(`/students/${id}/statement-pdf`, { responseType: 'blob' }),
   addDocument: (
     id: number | string,
     data: { title: string; document_type: string; file_url: string; status?: string }

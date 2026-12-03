@@ -27,7 +27,7 @@ import {
   ArrowLeft, CreditCard, User, BookOpen, Receipt, FileText,
   ClipboardCheck, Award, Activity, Upload, Trash2, Eye, QrCode,
   CheckCircle, PlusCircle, Calendar, Phone, Mail, MapPin, ExternalLink,
-  Edit3, AlertTriangle, X, Check, Save, Shield, Users, Printer, Share2,
+  Edit3, AlertTriangle, X, Check, Save, Shield, Users, Printer, Share2, Download,
   UserMinus, UserCheck, History, GraduationCap, Percent, FileCheck, Filter, Clock
 } from 'lucide-react'
 import ShareModal from '../components/ShareModal'
@@ -96,6 +96,25 @@ export default function StudentDetailPage() {
     queryClient.invalidateQueries({ queryKey: ['student-lifecycle-history', studentId] })
     queryClient.invalidateQueries({ queryKey: ['students'] })
     refetchLifecycle()
+  }
+
+  const handleDownloadStatementPdf = async () => {
+    try {
+      const res = await studentsApi.downloadStatementPdf(studentId)
+      const blob = new Blob([res.data], { type: 'application/pdf' })
+      const url = URL.createObjectURL(blob)
+      const safeName = (profile?.overview?.full_name || `Student_${studentId}`).replace(/[^A-Za-z0-9_-]+/g, '_')
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `StudentStatement_${safeName}.pdf`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+      toast.success('Student Statement PDF downloaded.')
+    } catch {
+      toast.error('Failed to download Student Statement PDF.')
+    }
   }
 
   // Global View-First & Scoped Edit Mode
@@ -607,6 +626,14 @@ export default function StudentDetailPage() {
           >
             <Printer className="w-4 h-4" /> Print Form / KYC
           </Link>
+          <button
+            type="button"
+            onClick={handleDownloadStatementPdf}
+            className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 text-sm font-semibold flex items-center gap-1.5 shadow-sm transition"
+            title="Download consolidated Student Academic, Attendance & Fee Statement PDF"
+          >
+            <Download className="w-4 h-4" /> Statement PDF
+          </button>
           <button
             onClick={() => setShowShareModal(true)}
             className="px-3.5 py-2 rounded-lg border border-primary-600 bg-white text-primary-700 hover:bg-primary-50 text-sm font-semibold flex items-center gap-1.5 shadow-sm transition"
@@ -2474,6 +2501,11 @@ export default function StudentDetailPage() {
           recipientPhone={overview.phone || (overview.guardians && overview.guardians[0]?.phone) || ''}
           recipientEmail={overview.email || (overview.guardians && overview.guardians[0]?.email) || ''}
           defaultMessage={`Dear Parent/Student,\n\nPlease find the student academic profile and enrollment summary for ${overview.full_name} (${overview.admission_number}) (PrathamOne EduOS).`}
+          cloudFilename={`StudentStatement_${overview.full_name.replace(/[^A-Za-z0-9_-]+/g, '_')}.pdf`}
+          onFetchPdfBlob={() =>
+            studentsApi.downloadStatementPdf(studentId).then((res) => new Blob([res.data], { type: 'application/pdf' }))
+          }
+          onDownload={handleDownloadStatementPdf}
         />
       )}
       {/* Student Exit Modal */}

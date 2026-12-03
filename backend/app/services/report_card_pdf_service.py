@@ -19,9 +19,12 @@
 import html
 import io
 import re
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import fitz  # PyMuPDF
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 
 def sanitize_report_card_filename(student_name: str, exam_name: str) -> str:
@@ -29,6 +32,12 @@ def sanitize_report_card_filename(student_name: str, exam_name: str) -> str:
     s_clean = re.sub(r"[^A-Za-z0-9_-]+", "_", (student_name or "Student").strip()).strip("_") or "Student"
     e_clean = re.sub(r"[^A-Za-z0-9_-]+", "_", (exam_name or "Exam").strip()).strip("_") or "Exam"
     return f"ReportCard_{s_clean}_{e_clean}.pdf"
+
+
+def sanitize_statement_filename(student_name: str) -> str:
+    """Build a safe PDF filename for a consolidated student academic & fee statement."""
+    s_clean = re.sub(r"[^A-Za-z0-9_-]+", "_", (student_name or "Student").strip()).strip("_") or "Student"
+    return f"StudentStatement_{s_clean}.pdf"
 
 
 class ReportCardPdfService:
@@ -190,3 +199,261 @@ class ReportCardPdfService:
             writer.end_page()
         writer.close()
         return buf.getvalue()
+
+
+class StudentStatementPdfService:
+    """Renders a consolidated Student Academic, Attendance & Fee Ledger Statement PDF."""
+
+    @classmethod
+    def generate_statement_pdf(cls, payload: Dict[str, Any]) -> bytes:
+        inst = payload.get("institution") or {}
+        student = payload.get("student") or {}
+        fees = payload.get("fees") or {}
+        att = payload.get("attendance") or {}
+        payments = payload.get("payments") or []
+
+        inst_name = html.escape(str(inst.get("name") or "PrathamOne EduOS"))
+        student_name = html.escape(str(student.get("full_name") or "Student"))
+        adm_no = html.escape(str(student.get("admission_number") or "—"))
+        batch = html.escape(str(student.get("batch_label") or "—"))
+        guardian = html.escape(str(student.get("guardian_name") or "—"))
+        phone = html.escape(str(student.get("phone") or "—"))
+
+        total_billed = fees.get("total_billed", 0)
+        total_paid = fees.get("total_paid", 0)
+        total_due = fees.get("total_pending", 0)
+        att_pct = att.get("percentage", 0)
+        present_days = att.get("present_days", 0)
+        total_days = att.get("total_days", 0)
+
+        pay_rows = []
+        for idx, p in enumerate(payments[:15], start=1):
+            bg = "#ffffff" if idx % 2 == 1 else "#f8fafc"
+            pay_rows.append(
+                f"<tr style='background:{bg};'>"
+                f"<td>{idx}</td>"
+                f"<td>{html.escape(str(p.get('date') or '—'))}</td>"
+                f"<td>{html.escape(str(p.get('method') or '—'))}</td>"
+                f"<td>{html.escape(str(p.get('reference') or '—'))}</td>"
+                f"<td style='text-align:right;font-weight:700;'>INR {float(p.get('amount') or 0):,.2f}</td>"
+                f"</tr>"
+            )
+        if not pay_rows:
+            pay_rows.append(
+                "<tr><td colspan='5' style='text-align:center;color:#64748b;padding:14px;'>"
+                "No recorded fee payments yet.</td></tr>"
+            )
+
+        html_doc = f"""<!DOCTYPE html>
+<html>
+<head>
+<style>
+  @page {{ size: A4 portrait; margin: 16mm 14mm; }}
+  body {{ font-family: Helvetica, Arial, sans-serif; color: #1e293b; font-size: 9.5pt; line-height: 1.4; }}
+  .hdr {{ background: #1a1a50; color: #ffffff; padding: 14px 16px; border-radius: 8px; border-bottom: 4px solid #eb8b3a; }}
+  .hdr h1 {{ margin: 0; font-size: 16pt; }}
+  .hdr p {{ margin: 3px 0 0; font-size: 8.5pt; color: #cbd5e1; }}
+  h2 {{ font-size: 11.5pt; color: #1a1a50; border-bottom: 1.5px solid #cbd5e1; padding-bottom: 5px; margin: 14px 0 8px; text-transform: uppercase; }}
+  table {{ width: 100%; border-collapse: collapse; margin-bottom: 12px; }}
+  .meta td, .kpi td {{ border: 1px solid #cbd5e1; padding: 7px 10px; background: #f8fafc; }}
+  .lbl {{ color: #64748b; font-size: 8pt; text-transform: uppercase; font-weight: 700; display: block; }}
+  .tx th {{ background: #1a1a50; color: #fff; padding: 7px 8px; text-align: left; font-size: 8.5pt; }}
+  .tx td {{ border: 1px solid #cbd5e1; padding: 6px 8px; }}
+  .ftr {{ margin-top: 20px; border-top: 1px solid #cbd5e1; padding-top: 8px; font-size: 8pt; color: #64748b; }}
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <h1>{inst_name}</h1>
+    <p>Official Student Academic, Attendance &amp; Fee Statement</p>
+  </div>
+  <h2>Student Overview</h2>
+  <table class="meta">
+    <tr>
+      <td><span class="lbl">Student</span><strong>{student_name}</strong></td>
+      <td><span class="lbl">Admission ID</span>{adm_no}</td>
+      <td><span class="lbl">Phone</span>{phone}</td>
+    </tr>
+    <tr>
+      <td colspan="2"><span class="lbl">Batch / Standard</span>{batch}</td>
+      <td><span class="lbl">Guardian</span>{guardian}</td>
+    </tr>
+  </table>
+  <h2>Fee &amp; Attendance Summary</h2>
+  <table class="kpi">
+    <tr>
+      <td><span class="lbl">Total Billed</span><strong>INR {float(total_billed):,.2f}</strong></td>
+      <td><span class="lbl">Total Paid</span><strong style="color:#166534;">INR {float(total_paid):,.2f}</strong></td>
+      <td><span class="lbl">Pending Dues</span><strong style="color:#991b1b;">INR {float(total_due):,.2f}</strong></td>
+      <td><span class="lbl">Attendance</span><strong>{att_pct}% ({present_days}/{total_days})</strong></td>
+    </tr>
+  </table>
+  <h2>Recent Fee Payments</h2>
+  <table class="tx">
+    <thead>
+      <tr><th>#</th><th>Date</th><th>Mode</th><th>Reference</th><th style="text-align:right;">Amount</th></tr>
+    </thead>
+    <tbody>{"".join(pay_rows)}</tbody>
+  </table>
+  <div class="ftr">Generated officially by PrathamOne EduOS Coaching Institute Edition</div>
+</body>
+</html>"""
+
+        story = fitz.Story(html=html_doc)
+        mediabox = fitz.paper_rect("a4")
+        where = mediabox + (36, 36, -36, -36)
+        buf = io.BytesIO()
+        writer = fitz.DocumentWriter(buf)
+        more = 1
+        while more:
+            dev = writer.begin_page(mediabox)
+            more, _ = story.place(where)
+            story.draw(dev, None)
+            writer.end_page()
+        writer.close()
+        return buf.getvalue()
+
+
+async def build_student_statement_payload(
+    db: AsyncSession,
+    student_id: int,
+    institution_id: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Assemble consolidated academic, attendance, and fee statement data for PDF generation."""
+    from app.models.division import Division
+    from app.models.enrollment import StudentEnrollment
+    from app.models.fee import FeeInvoice
+    from app.models.institution import Institution
+    from app.models.payment import Payment, Refund
+    from app.models.standard import Standard
+    from app.models.student import Student
+    from app.models.attendance import Attendance
+
+    stu_res = await db.execute(
+        select(Student)
+        .options(selectinload(Student.guardians))
+        .where(Student.id == student_id)
+    )
+    student = stu_res.scalar_one_or_none()
+    if not student:
+        return None
+    if institution_id is not None and student.institution_id != institution_id:
+        return None
+
+    inst = (
+        await db.execute(select(Institution).where(Institution.id == student.institution_id))
+    ).scalar_one_or_none()
+
+    enr_res = await db.execute(
+        select(StudentEnrollment, Standard, Division)
+        .join(Standard, StudentEnrollment.standard_id == Standard.id)
+        .outerjoin(Division, StudentEnrollment.division_id == Division.id)
+        .where(StudentEnrollment.student_id == student_id)
+        .order_by(desc(StudentEnrollment.id))
+        .limit(1)
+    )
+    enr_row = enr_res.first()
+    if enr_row:
+        _, std, div = enr_row
+        batch_label = " · ".join(p for p in (std.name, div.name if div else None) if p) or "—"
+    else:
+        batch_label = "—"
+
+    primary_guardian = None
+    for g in student.guardians or []:
+        if getattr(g, "is_primary", False):
+            primary_guardian = g
+            break
+    if primary_guardian is None and student.guardians:
+        primary_guardian = student.guardians[0]
+    guardian_name = (
+        f"{primary_guardian.first_name} {primary_guardian.last_name}".strip()
+        if primary_guardian
+        else "—"
+    )
+    guardian_phone = primary_guardian.phone if primary_guardian else None
+
+    att_stats = (
+        await db.execute(
+            select(
+                func.count(Attendance.id).label("total"),
+                func.count(func.nullif(Attendance.status != "present", True)).label("present"),
+            ).where(Attendance.student_id == student_id)
+        )
+    ).one()
+    att_total = int(att_stats.total or 0)
+    att_present = int(att_stats.present or 0)
+    att_pct = round((att_present / att_total) * 100, 1) if att_total > 0 else 100.0
+
+    invoices = (
+        await db.execute(
+            select(FeeInvoice).where(
+                FeeInvoice.student_id == student_id,
+                FeeInvoice.status != "cancelled",
+            )
+        )
+    ).scalars().all()
+    payments = (
+        await db.execute(
+            select(Payment)
+            .options(selectinload(Payment.receipt))
+            .where(Payment.student_id == student_id)
+            .order_by(desc(Payment.payment_date), desc(Payment.id))
+        )
+    ).scalars().all()
+    refunds_completed = float(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(Refund.amount), 0)).where(
+                    Refund.student_id == student_id,
+                    Refund.status == "completed",
+                )
+            )
+        ).scalar()
+        or 0.0
+    )
+
+    total_billed = sum(float(inv.net_amount or 0) for inv in invoices)
+    gross_paid = sum(float(p.amount or 0) for p in payments if p.status in ("completed", "posted"))
+    total_paid = max(0.0, gross_paid - refunds_completed)
+    total_due = sum(
+        float(inv.outstanding_amount or 0) for inv in invoices if inv.status != "written_off"
+    )
+
+    return {
+        "institution_id": student.institution_id,
+        "institution": {
+            "name": inst.name if inst else "PrathamOne EduOS",
+        },
+        "student": {
+            "id": student.id,
+            "full_name": f"{student.first_name} {student.last_name}".strip(),
+            "admission_number": student.admission_number or "—",
+            "batch_label": batch_label,
+            "guardian_name": guardian_name,
+            "phone": student.phone or guardian_phone or "—",
+        },
+        "fees": {
+            "total_billed": total_billed,
+            "total_paid": total_paid,
+            "total_pending": total_due,
+        },
+        "attendance": {
+            "percentage": att_pct,
+            "present_days": att_present,
+            "total_days": att_total,
+        },
+        "payments": [
+            {
+                "date": str(p.payment_date),
+                "method": str(p.payment_method or "—").upper(),
+                "reference": (
+                    p.receipt.receipt_number
+                    if p.receipt
+                    else (p.transaction_reference or f"PMT-{p.id}")
+                ),
+                "amount": float(p.amount or 0),
+            }
+            for p in payments[:15]
+        ],
+    }

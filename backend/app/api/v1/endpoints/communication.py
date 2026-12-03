@@ -552,6 +552,34 @@ async def download_shared_document_pdf(
             },
         )
 
+    if shared.document_type in ("STUDENT_PROFILE", "FEE_STATEMENT"):
+        from app.services.report_card_pdf_service import (
+            StudentStatementPdfService,
+            build_student_statement_payload,
+            sanitize_statement_filename,
+        )
+
+        stmt_payload = await build_student_statement_payload(
+            db,
+            student_id=shared.record_id,
+            institution_id=shared.institution_id,
+        )
+        if not stmt_payload:
+            raise HTTPException(status_code=404, detail="Associated student statement could not be generated.")
+
+        pdf_bytes = StudentStatementPdfService.generate_statement_pdf(stmt_payload)
+        filename = sanitize_statement_filename(stmt_payload["student"].get("full_name", "Student"))
+        shared.view_count += 1
+        await db.commit()
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
+
     raise HTTPException(status_code=400, detail=f"PDF generation not supported for document type '{shared.document_type}'")
 
 

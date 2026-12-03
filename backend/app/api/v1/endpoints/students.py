@@ -17,7 +17,7 @@
 #  */
 
 import json
-from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, and_, desc, case
 from sqlalchemy.orm import selectinload
@@ -926,6 +926,36 @@ class StudentDocumentCreate(BaseModel):
     document_type: str
     file_url: str
     status: Optional[str] = "verified"
+
+
+@router.get("/{student_id}/statement-pdf")
+async def download_student_statement_pdf(
+    student_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role("superadmin", "admin", "principal", "teacher", "accountant", "staff")),
+):
+    """Download consolidated Student Academic, Attendance & Fee Statement PDF."""
+    from app.services.report_card_pdf_service import (
+        StudentStatementPdfService,
+        build_student_statement_payload,
+        sanitize_statement_filename,
+    )
+
+    stmt_payload = await build_student_statement_payload(db, student_id=student_id)
+    if not stmt_payload:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    check_institution_access(stmt_payload["institution_id"], current_user)
+    pdf_bytes = StudentStatementPdfService.generate_statement_pdf(stmt_payload)
+    filename = sanitize_statement_filename(stmt_payload["student"].get("full_name", "Student"))
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/{student_id}/profile")

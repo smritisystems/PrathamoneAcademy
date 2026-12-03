@@ -16,7 +16,7 @@
 #  * @description API endpoints for multi-branch institute profile configuration, campus metadata, and director branch KPI rollup.
 #  */
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import Optional
@@ -524,6 +524,88 @@ async def ingest_satellite_branch_digest(
         return {"status": "success", "snapshot": snapshot}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+class BranchRollupSyncConfigPayload(BaseModel):
+    hub_url: Optional[str] = Field(default=None, max_length=500)
+    hub_sync_secret: Optional[str] = Field(default=None, max_length=256)
+    auto_sync_enabled: Optional[bool] = None
+    sync_interval_hours: Optional[int] = Field(default=None, ge=1, le=24)
+
+
+@router.get("/{institution_id}/branch-rollup/config")
+async def get_branch_rollup_config(
+    institution_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role("superadmin", "sysadmin", "super_admin", "admin", "principal")),
+):
+    check_institution_access(institution_id, current_user)
+    return await branch_rollup_service.get_branch_rollup_sync_config(db, institution_id)
+
+
+@router.put("/{institution_id}/branch-rollup/config")
+async def update_branch_rollup_config(
+    institution_id: int,
+    payload: BranchRollupSyncConfigPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role("superadmin", "sysadmin", "super_admin", "admin", "principal")),
+):
+    check_institution_access(institution_id, current_user)
+    try:
+        return await branch_rollup_service.update_branch_rollup_sync_config(
+            db,
+            institution_id,
+            payload.model_dump(exclude_unset=True),
+            actor_id=current_user.id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.post("/{institution_id}/branch-rollup/push-hub")
+async def push_branch_rollup_to_hub(
+    institution_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role("superadmin", "sysadmin", "super_admin", "admin", "principal")),
+):
+    check_institution_access(institution_id, current_user)
+    try:
+        return await branch_rollup_service.push_local_branch_digest_to_hub(db, institution_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+
+@public_router.post("/{institution_id}/branch-rollup/webhook-ingest")
+async def webhook_ingest_satellite_branch_digest(
+    institution_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """HMAC-SHA256 authenticated automated satellite branch KPI digest ingest endpoint."""
+    import json as _json
+
+    raw_bytes = await request.body()
+    sig = request.headers.get("X-Branch-Digest-Signature") or ""
+    cfg_map = await branch_rollup_service._load_rollup_settings_map(db, institution_id)
+    hub_secret = branch_rollup_service._decrypt_hub_secret(
+        cfg_map.get("branch_rollup.hub_sync_secret", ""), institution_id
+    )
+    if not hub_secret or not branch_rollup_service.verify_branch_digest_signature(raw_bytes, hub_secret, sig):
+        raise HTTPException(status_code=403, detail="Invalid or missing branch digest signature.")
+
+    try:
+        parsed = BranchDigestIngestPayload.model_validate(_json.loads(raw_bytes.decode("utf-8")))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid digest payload: {exc}")
+
+    snapshot = await branch_rollup_service.upsert_branch_digest(
+        db,
+        institution_id,
+        {**parsed.model_dump(), "sync_source": "remote_digest"},
+    )
+    return {"status": "success", "snapshot": snapshot}
 
 
 @public_router.get("/public/notices")
