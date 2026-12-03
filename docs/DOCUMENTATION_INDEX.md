@@ -5,8 +5,8 @@
 **Version:** 1.0.0  
 **Organization:** Smritisys & AITDL Networks  
 **Product Architect:** Jawahar R Mallah  
-**Last Reindexed:** 2026-12-03 09:54:57<br>
-**Total Indexed Items:** 791<br>
+**Last Reindexed:** 2026-12-03 20:19:37<br>
+**Total Indexed Items:** 814<br>
 
 ---
 
@@ -39,9 +39,9 @@
 | `22` | [22_USER_MANUALS](#22_user_manuals) | **14** | User Manuals & Operating Guides |
 | `23` | [23_DEVELOPMENT_GUIDES](#23_development_guides) | **0** | Developer Manuals & Coding Standards |
 | `24` | [24_AI_AGENT_KNOWLEDGE](#24_ai_agent_knowledge) | **1** | AI Agent Governance & Prompts |
-| `25` | [25_BUSINESS_REQUIREMENTS](#25_business_requirements) | **12** | Business Rules & SSOT Policy |
+| `25` | [25_BUSINESS_REQUIREMENTS](#25_business_requirements) | **13** | Business Rules & SSOT Policy |
 | `26` | [26_ARCHIVED](#26_archived) | **13** | Archived & Superseded Documents |
-| `assets` | [assets/screenshots](#asset-galleries) | **279** | Verification UI captures, diagrams, attachments |
+| `assets` | [assets/screenshots](#asset-galleries) | **301** | Verification UI captures, diagrams, attachments |
 
 ---
 
@@ -688,6 +688,7 @@
 |---|---|---|---|---|---|---|
 | **Coaching Business Rules** | `POLICY-FRAMEWORK` | `1.0` | 2026-11-03 | `Approved` | [2026-11-03_BUSINESS_REQUIREMENTS_POLICY-FRAMEWORK_COACHING-BUSINESS-RULES_V1.md](25_BUSINESS_REQUIREMENTS/2026-11-03_BUSINESS_REQUIREMENTS_POLICY-FRAMEWORK_COACHING-BUSINESS-RULES_V1.md) | - |
 | **Global Data Governance Final Report — Comprehensive Audit Synthesis & Stage 2 Remediation Blueprint** | `REPORT` | `1.0` | 2026-11-09 | `Approved` | [2026-11-09_BUSINESS-REQUIREMENTS_REPORT_GLOBAL-DATA-GOVERNANCE-FINAL-REPORT_V1.md](25_BUSINESS_REQUIREMENTS/2026-11-09_BUSINESS-REQUIREMENTS_REPORT_GLOBAL-DATA-GOVERNANCE-FINAL-REPORT_V1.md) | 25_BUSINESS_REQUIREMENTS, 01_ARCHITECTURE, 03_ACADEMIC_MANAGEMENT, 09_FEES_PAYMENTS, 16_DATABASE_API |
+| **Global Policy: Auto-SEO Synchronization & Search Engine Personal Name Exclusion (Rule 019)** | `POLICY` | `1.0` | 2026-12-03 | `Approved` | [2026-12-03_GLOBAL_POLICY_AUTO-SEO-AND-SEARCH-EXCLUSION-GOVERNANCE_V1.md](25_BUSINESS_REQUIREMENTS/2026-12-03_GLOBAL_POLICY_AUTO-SEO-AND-SEARCH-EXCLUSION-GOVERNANCE_V1.md) | public-website |
 | **Global Policy: Data Deduplication, Canonical Master Reuse & Frontend-Backend Mapping Governance** | `POLICY` | `1.0` | 2026-11-09 | `Approved` | [2026-11-09_GLOBAL_POLICY_DATA-DEDUPLICATION-AND-MAPPING-GOVERNANCE_V1.md](25_BUSINESS_REQUIREMENTS/2026-11-09_GLOBAL_POLICY_DATA-DEDUPLICATION-AND-MAPPING-GOVERNANCE_V1.md) | 25_BUSINESS_REQUIREMENTS, 01_ARCHITECTURE, 16_DATABASE_API |
 | **Global Policy: Non-Destructive In-Place Upgrades & Desktop Installer Governance** | `GOVERNANCE` | `1.0` | 2026-11-21 | `Approved` | [2026-11-21_GLOBAL_POLICY_IN-PLACE-UPGRADES-AND-DESKTOP-INSTALLER-GOVERNANCE_V1.md](25_BUSINESS_REQUIREMENTS/2026-11-21_GLOBAL_POLICY_IN-PLACE-UPGRADES-AND-DESKTOP-INSTALLER-GOVERNANCE_V1.md) | 02_INSTALLATION_DEPLOYMENT, 13_SYSADMIN_SETTINGS, 16_DATABASE_API |
 | **Global Policy: Sleek UI/UX Design System, Anti-Vertical-Bloat, and Academic Data Integrity Governance (Rules 014 & 015)** | `POLICY` | `1.0` | 2026-11-22 | `Approved` | [2026-11-22_GLOBAL_POLICY_SLEEK-UI-UX-AND-ACADEMIC-DATA-INTEGRITY-GOVERNANCE_V1.md](25_BUSINESS_REQUIREMENTS/2026-11-22_GLOBAL_POLICY_SLEEK-UI-UX-AND-ACADEMIC-DATA-INTEGRITY-GOVERNANCE_V1.md) | 03_ACADEMIC_MANAGEMENT, 17_UI_UX_DESIGN, 16_DATABASE_API |
@@ -792,14 +793,25 @@
 | `PrathamOne_EduOS_20_Modules_Executive_Presentation.ppsx` | `assets/commercial` | 4426.5 KB | [PrathamOne_EduOS_20_Modules_Executive_Presentation.ppsx](assets/commercial/PrathamOne_EduOS_20_Modules_Executive_Presentation.ppsx) |
 | `PrathamOne_EduOS_20_Modules_Executive_Presentation.pptx` | `assets/commercial` | 3794.7 KB | [PrathamOne_EduOS_20_Modules_Executive_Presentation.pptx](assets/commercial/PrathamOne_EduOS_20_Modules_Executive_Presentation.pptx) |
 | `PrathamOne_EduOS_Channel_Partner_Deck_v1.201.0.pptx` | `assets/commercial` | 171.4 KB | [PrathamOne_EduOS_Channel_Partner_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Channel_Partner_Deck_v1.201.0.pptx) |
+| `PrathamOne_EduOS_Channel_Partner_Deck_v1.207.0.pptx` | `assets/commercial` | 175.2 KB | [PrathamOne_EduOS_Channel_Partner_Deck_v1.207.0.pptx](assets/commercial/PrathamOne_EduOS_Channel_Partner_Deck_v1.207.0.pptx) |
 | `PrathamOne_EduOS_Channel_Partner_Policy_v1.201.0.pdf` | `assets/commercial` | 156.9 KB | [PrathamOne_EduOS_Channel_Partner_Policy_v1.201.0.pdf](assets/commercial/PrathamOne_EduOS_Channel_Partner_Policy_v1.201.0.pdf) |
+| `PrathamOne_EduOS_Channel_Partner_Policy_v1.207.0.pdf` | `assets/commercial` | 213.4 KB | [PrathamOne_EduOS_Channel_Partner_Policy_v1.207.0.pdf](assets/commercial/PrathamOne_EduOS_Channel_Partner_Policy_v1.207.0.pdf) |
 | `PrathamOne_EduOS_Commercial_One_Pager.html` | `assets/commercial` | 16.7 KB | [PrathamOne_EduOS_Commercial_One_Pager.html](assets/commercial/PrathamOne_EduOS_Commercial_One_Pager.html) |
 | `PrathamOne_EduOS_Commercial_One_Pager.png` | `assets/commercial` | 293.6 KB | [PrathamOne_EduOS_Commercial_One_Pager.png](assets/commercial/PrathamOne_EduOS_Commercial_One_Pager.png) |
+| `PrathamOne_EduOS_Data_Sovereignty_Brochure_v1.207.0.pdf` | `assets/commercial` | 457.6 KB | [PrathamOne_EduOS_Data_Sovereignty_Brochure_v1.207.0.pdf](assets/commercial/PrathamOne_EduOS_Data_Sovereignty_Brochure_v1.207.0.pdf) |
+| `PrathamOne_EduOS_Executive_Deck_GoogleFlow_Hinglish_Kit_v1.207.0.md` | `assets/commercial` | 5.8 KB | [PrathamOne_EduOS_Executive_Deck_GoogleFlow_Hinglish_Kit_v1.207.0.md](assets/commercial/PrathamOne_EduOS_Executive_Deck_GoogleFlow_Hinglish_Kit_v1.207.0.md) |
+| `PrathamOne_EduOS_Executive_Deck_GoogleFlow_Kit_v1.207.0.md` | `assets/commercial` | 5.9 KB | [PrathamOne_EduOS_Executive_Deck_GoogleFlow_Kit_v1.207.0.md](assets/commercial/PrathamOne_EduOS_Executive_Deck_GoogleFlow_Kit_v1.207.0.md) |
+| `PrathamOne_EduOS_Executive_Deck_Video_Hinglish_v1.207.0.mp4` | `assets/commercial` | 27798.5 KB | [PrathamOne_EduOS_Executive_Deck_Video_Hinglish_v1.207.0.mp4](assets/commercial/PrathamOne_EduOS_Executive_Deck_Video_Hinglish_v1.207.0.mp4) |
+| `PrathamOne_EduOS_Executive_Deck_Video_Hinglish_v1.207.0.srt` | `assets/commercial` | 3.3 KB | [PrathamOne_EduOS_Executive_Deck_Video_Hinglish_v1.207.0.srt](assets/commercial/PrathamOne_EduOS_Executive_Deck_Video_Hinglish_v1.207.0.srt) |
+| `PrathamOne_EduOS_Executive_Deck_Video_v1.207.0.mp4` | `assets/commercial` | 27912.3 KB | [PrathamOne_EduOS_Executive_Deck_Video_v1.207.0.mp4](assets/commercial/PrathamOne_EduOS_Executive_Deck_Video_v1.207.0.mp4) |
+| `PrathamOne_EduOS_Executive_Deck_Video_v1.207.0.srt` | `assets/commercial` | 3.4 KB | [PrathamOne_EduOS_Executive_Deck_Video_v1.207.0.srt](assets/commercial/PrathamOne_EduOS_Executive_Deck_Video_v1.207.0.srt) |
 | `PrathamOne_EduOS_Executive_Deck_v1.201.0.pptx` | `assets/commercial` | 399.0 KB | [PrathamOne_EduOS_Executive_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Executive_Deck_v1.201.0.pptx) |
+| `PrathamOne_EduOS_Executive_Deck_v1.207.0.pptx` | `assets/commercial` | 398.9 KB | [PrathamOne_EduOS_Executive_Deck_v1.207.0.pptx](assets/commercial/PrathamOne_EduOS_Executive_Deck_v1.207.0.pptx) |
 | `PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pdf` | `assets/commercial` | 212.4 KB | [PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pdf](assets/commercial/PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pdf) |
 | `PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pptx` | `assets/commercial` | 183.3 KB | [PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pptx](assets/commercial/PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pptx) |
 | `PrathamOne_EduOS_Institute_Operations_and_Data_Control.pdf` | `assets/commercial` | 231.5 KB | [PrathamOne_EduOS_Institute_Operations_and_Data_Control.pdf](assets/commercial/PrathamOne_EduOS_Institute_Operations_and_Data_Control.pdf) |
 | `PrathamOne_EduOS_Institute_Operations_and_Data_Control.pptx` | `assets/commercial` | 340.6 KB | [PrathamOne_EduOS_Institute_Operations_and_Data_Control.pptx](assets/commercial/PrathamOne_EduOS_Institute_Operations_and_Data_Control.pptx) |
+| `PrathamOne_EduOS_Market_Pitch_Deck_v1.207.0.pptx` | `assets/commercial` | 353.1 KB | [PrathamOne_EduOS_Market_Pitch_Deck_v1.207.0.pptx](assets/commercial/PrathamOne_EduOS_Market_Pitch_Deck_v1.207.0.pptx) |
 | `PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pdf` | `assets/commercial` | 262.4 KB | [PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pdf](assets/commercial/PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pdf) |
 | `PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pptx` | `assets/commercial` | 183.7 KB | [PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pptx](assets/commercial/PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pptx) |
 | `PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_Deck_v1.201.0.pptx` | `assets/commercial` | 184.6 KB | [PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_Deck_v1.201.0.pptx) |
@@ -807,6 +819,7 @@
 | `PrathamOne_EduOS_Pitch_Deck.pdf` | `assets/commercial` | 802.8 KB | [PrathamOne_EduOS_Pitch_Deck.pdf](assets/commercial/PrathamOne_EduOS_Pitch_Deck.pdf) |
 | `PrathamOne_EduOS_Pitch_Deck.pptx` | `assets/commercial` | 3725.2 KB | [PrathamOne_EduOS_Pitch_Deck.pptx](assets/commercial/PrathamOne_EduOS_Pitch_Deck.pptx) |
 | `PrathamOne_EduOS_Product_Brochure_v1.201.0.pdf` | `assets/commercial` | 472.5 KB | [PrathamOne_EduOS_Product_Brochure_v1.201.0.pdf](assets/commercial/PrathamOne_EduOS_Product_Brochure_v1.201.0.pdf) |
+| `PrathamOne_EduOS_Product_Brochure_v1.207.0.pdf` | `assets/commercial` | 473.0 KB | [PrathamOne_EduOS_Product_Brochure_v1.207.0.pdf](assets/commercial/PrathamOne_EduOS_Product_Brochure_v1.207.0.pdf) |
 | `PrathamOne_EduOS_Security_DPDP_Deck_v1.201.0.pptx` | `assets/commercial` | 385.4 KB | [PrathamOne_EduOS_Security_DPDP_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Security_DPDP_Deck_v1.201.0.pptx) |
 | `PrathamOne_EduOS_Security_DPDP_Whitepaper_v1.201.0.pdf` | `assets/commercial` | 174.6 KB | [PrathamOne_EduOS_Security_DPDP_Whitepaper_v1.201.0.pdf](assets/commercial/PrathamOne_EduOS_Security_DPDP_Whitepaper_v1.201.0.pdf) |
 | `PrathamOne_EduOS_Visual_UI_Tour_Deck_v1.201.0.pptx` | `assets/commercial` | 2124.7 KB | [PrathamOne_EduOS_Visual_UI_Tour_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Visual_UI_Tour_Deck_v1.201.0.pptx) |
@@ -814,17 +827,27 @@
 | `PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pdf` | `assets/security` | 174.6 KB | [PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pdf](assets/security/PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pdf) |
 | `PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pptx` | `assets/security` | 170.2 KB | [PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pptx](assets/security/PrathamOne_EduOS_Zero_Plaintext_DB_Security_Blueprint_v1.201.1.pptx) |
 | `Slide1.JPG` | `assets/commercial/pitch_deck_slides` | 146.6 KB | [Slide1.JPG](assets/commercial/pitch_deck_slides/Slide1.JPG) |
+| `Slide1.PNG` | `assets/commercial/executive_deck_slides` | 108.4 KB | [Slide1.PNG](assets/commercial/executive_deck_slides/Slide1.PNG) |
 | `Slide10.JPG` | `assets/commercial/pitch_deck_slides` | 103.2 KB | [Slide10.JPG](assets/commercial/pitch_deck_slides/Slide10.JPG) |
+| `Slide10.PNG` | `assets/commercial/executive_deck_slides` | 108.3 KB | [Slide10.PNG](assets/commercial/executive_deck_slides/Slide10.PNG) |
 | `Slide11.JPG` | `assets/commercial/pitch_deck_slides` | 100.4 KB | [Slide11.JPG](assets/commercial/pitch_deck_slides/Slide11.JPG) |
 | `Slide12.JPG` | `assets/commercial/pitch_deck_slides` | 134.7 KB | [Slide12.JPG](assets/commercial/pitch_deck_slides/Slide12.JPG) |
 | `Slide2.JPG` | `assets/commercial/pitch_deck_slides` | 122.0 KB | [Slide2.JPG](assets/commercial/pitch_deck_slides/Slide2.JPG) |
+| `Slide2.PNG` | `assets/commercial/executive_deck_slides` | 92.7 KB | [Slide2.PNG](assets/commercial/executive_deck_slides/Slide2.PNG) |
 | `Slide3.JPG` | `assets/commercial/pitch_deck_slides` | 113.5 KB | [Slide3.JPG](assets/commercial/pitch_deck_slides/Slide3.JPG) |
+| `Slide3.PNG` | `assets/commercial/executive_deck_slides` | 100.5 KB | [Slide3.PNG](assets/commercial/executive_deck_slides/Slide3.PNG) |
 | `Slide4.JPG` | `assets/commercial/pitch_deck_slides` | 130.1 KB | [Slide4.JPG](assets/commercial/pitch_deck_slides/Slide4.JPG) |
+| `Slide4.PNG` | `assets/commercial/executive_deck_slides` | 105.3 KB | [Slide4.PNG](assets/commercial/executive_deck_slides/Slide4.PNG) |
 | `Slide5.JPG` | `assets/commercial/pitch_deck_slides` | 131.0 KB | [Slide5.JPG](assets/commercial/pitch_deck_slides/Slide5.JPG) |
+| `Slide5.PNG` | `assets/commercial/executive_deck_slides` | 280.0 KB | [Slide5.PNG](assets/commercial/executive_deck_slides/Slide5.PNG) |
 | `Slide6.JPG` | `assets/commercial/pitch_deck_slides` | 134.2 KB | [Slide6.JPG](assets/commercial/pitch_deck_slides/Slide6.JPG) |
+| `Slide6.PNG` | `assets/commercial/executive_deck_slides` | 100.1 KB | [Slide6.PNG](assets/commercial/executive_deck_slides/Slide6.PNG) |
 | `Slide7.JPG` | `assets/commercial/pitch_deck_slides` | 130.5 KB | [Slide7.JPG](assets/commercial/pitch_deck_slides/Slide7.JPG) |
+| `Slide7.PNG` | `assets/commercial/executive_deck_slides` | 91.4 KB | [Slide7.PNG](assets/commercial/executive_deck_slides/Slide7.PNG) |
 | `Slide8.JPG` | `assets/commercial/pitch_deck_slides` | 129.9 KB | [Slide8.JPG](assets/commercial/pitch_deck_slides/Slide8.JPG) |
+| `Slide8.PNG` | `assets/commercial/executive_deck_slides` | 92.7 KB | [Slide8.PNG](assets/commercial/executive_deck_slides/Slide8.PNG) |
 | `Slide9.JPG` | `assets/commercial/pitch_deck_slides` | 112.3 KB | [Slide9.JPG](assets/commercial/pitch_deck_slides/Slide9.JPG) |
+| `Slide9.PNG` | `assets/commercial/executive_deck_slides` | 100.0 KB | [Slide9.PNG](assets/commercial/executive_deck_slides/Slide9.PNG) |
 | `actual_values_accountant_dashboard.png` | `assets/screenshots` | 376.4 KB | [actual_values_accountant_dashboard.png](assets/screenshots/actual_values_accountant_dashboard.png) |
 | `actual_values_admin_dashboard.png` | `assets/screenshots` | 377.1 KB | [actual_values_admin_dashboard.png](assets/screenshots/actual_values_admin_dashboard.png) |
 | `actual_values_fees_ledger.png` | `assets/screenshots` | 429.1 KB | [actual_values_fees_ledger.png](assets/screenshots/actual_values_fees_ledger.png) |

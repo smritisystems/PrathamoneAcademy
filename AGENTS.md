@@ -194,5 +194,18 @@ Run `python scripts/manage_headers.py check` before completing your work. It mus
    - Verify that the generated `build_staging/release_payload` contains freshly compiled `.pyd` binaries matching the current `VERSION` and valid Gate 2 integrity manifests (`python installer/verify_release_policy.py --strict --post-build` and Gate 4 `verify_build.py`) before marking any release ready for installation.
 5. Also see [CLAUDE.md](file:///f:/PrashantAcademy/CLAUDE.md) and [GEMINI.md](file:///f:/PrashantAcademy/GEMINI.md) for synchronized agent enforcement.
 
+---
+
+## 7. PUBLIC WEBSITE AUTO-SEO & SEARCH EXCLUSION GOVERNANCE (RULE 019)
+
+1. **Mandatory Auto-SEO Synchronization (`prathameduos/webone`):**
+   - Whenever any HTML page (`public/**/*.html`), content catalog, or static generator under `F:\Github\webone\public-website` is created, edited, or updated, agents MUST run `npm run seo:sync` (`node scripts/generate-seo.mjs`) so `canonical`, `robots`, OpenGraph, Twitter Cards, Schema.org `@graph` JSON-LD, `sitemap.xml`, and `sitemap-videos.xml` stay automatically synchronized.
+   - `npm test` enforces `node scripts/generate-seo.mjs --check && node scripts/verify-seo.mjs`, and `npm run predeploy:production` runs `npm run seo:sync && node scripts/verify-seo.mjs`.
+2. **Search Engine & SEO Name Exclusion Rule:**
+   - Never expose `Jawahar`, `Jawahar R Mallah`, `Jawahar R. Mallah`, `Jawahar Ramkripal Mallah`, or `Ramkripal Mallah` in any public-website HTML text, meta tags, Schema.org JSON-LD, `llms.txt`, `sitemap*.xml`, `robots.txt`, or public JS assets (`public-website/public/`).
+   - Use **SmritiSys & AITDL Networks** (or founder **Pushpa M** where applicable) for public web & SEO attribution; `robots.txt` disallows `/brochures/`.
+   - Full policy: [docs/25_BUSINESS_REQUIREMENTS/2026-12-03_GLOBAL_POLICY_AUTO-SEO-AND-SEARCH-EXCLUSION-GOVERNANCE_V1.md](file:///f:/PrashantAcademy/docs/25_BUSINESS_REQUIREMENTS/2026-12-03_GLOBAL_POLICY_AUTO-SEO-AND-SEARCH-EXCLUSION-GOVERNANCE_V1.md).
+
+
 
 
