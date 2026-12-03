@@ -5,8 +5,8 @@
 **Version:** 1.0.0  
 **Organization:** Smritisys & AITDL Networks  
 **Product Architect:** Jawahar R Mallah  
-**Last Reindexed:** 2026-12-02 20:03:40<br>
-**Total Indexed Items:** 784<br>
+**Last Reindexed:** 2026-12-03 06:36:56<br>
+**Total Indexed Items:** 789<br>
 
 ---
 
@@ -33,7 +33,7 @@
 | `16` | [16_DATABASE_API](#16_database_api) | **8** | Database Schema & REST API Standards |
 | `17` | [17_UI_UX_DESIGN](#17_ui_ux_design) | **48** | UI/UX Design, Components & Footer |
 | `18` | [18_TESTING_QA](#18_testing_qa) | **14** | Testing, Verification & Quality Assurance |
-| `19` | [19_RELEASES_CHANGELOG](#19_releases_changelog) | **18** | Releases, Versioning & Changelogs |
+| `19` | [19_RELEASES_CHANGELOG](#19_releases_changelog) | **19** | Releases, Versioning & Changelogs |
 | `20` | [20_AUDITS_COMPLIANCE](#20_audits_compliance) | **76** | Forensic Audits & Data Health |
 | `21` | [21_TROUBLESHOOTING](#21_troubleshooting) | **6** | Troubleshooting, Runbooks & Recovery |
 | `22` | [22_USER_MANUALS](#22_user_manuals) | **14** | User Manuals & Operating Guides |
@@ -41,7 +41,7 @@
 | `24` | [24_AI_AGENT_KNOWLEDGE](#24_ai_agent_knowledge) | **1** | AI Agent Governance & Prompts |
 | `25` | [25_BUSINESS_REQUIREMENTS](#25_business_requirements) | **12** | Business Rules & SSOT Policy |
 | `26` | [26_ARCHIVED](#26_archived) | **13** | Archived & Superseded Documents |
-| `assets` | [assets/screenshots](#asset-galleries) | **275** | Verification UI captures, diagrams, attachments |
+| `assets` | [assets/screenshots](#asset-galleries) | **279** | Verification UI captures, diagrams, attachments |
 
 ---
 
@@ -539,6 +539,7 @@
 | **One-Click Automated Update & Zero-Data-Loss Rollback Engine — Enterprise Specification** | `RESEARCH` | `1.0` | 2026-11-18 | `Approved` | [2026-11-18_RELEASES_SPECIFICATION_ONE-CLICK-AUTOMATED-UPDATE-AND-ROLLBACK-ENGINE_V1.md](19_RELEASES_CHANGELOG/2026-11-18_RELEASES_SPECIFICATION_ONE-CLICK-AUTOMATED-UPDATE-AND-ROLLBACK-ENGINE_V1.md) | 01_ARCHITECTURE, 13_SYSADMIN_SETTINGS, 19_RELEASES_CHANGELOG |
 | **PrathamOne Academy — Enterprise Release & Change Management System Report** | `IMPLEMENTATION-REPORT` | `1.0` | 2026-11-05 | `Approved` | [2026-11-05_RELEASES_CHANGELOG_IMPLEMENTATION-REPORT_ENTERPRISE-RELEASE-AND-CHANGE-MANAGEMENT-REPORT_V1.md](19_RELEASES_CHANGELOG/2026-11-05_RELEASES_CHANGELOG_IMPLEMENTATION-REPORT_ENTERPRISE-RELEASE-AND-CHANGE-MANAGEMENT-REPORT_V1.md) | - |
 | **PrathamOne EduOS Desktop App Mode and Local Trusted SSL Architecture** | `SPECIFICATION` | `1.0` | 2026-11-20 | `Approved` | [2026-11-20_RELEASES_SPECIFICATION_DESKTOP-APP-MODE-AND-LOCAL-SSL-HTTPS-ARCHITECTURE_V1.md](19_RELEASES_CHANGELOG/2026-11-20_RELEASES_SPECIFICATION_DESKTOP-APP-MODE-AND-LOCAL-SSL-HTTPS-ARCHITECTURE_V1.md) | 01_ARCHITECTURE, 12_RBAC_SECURITY, 13_SYSADMIN_SETTINGS |
+| **PrathamOne EduOS v1.204.0 Release Notes — Campus Wi-Fi LAN QR Onboarding, Plan Entitlement Matrix, and Report Card Parent Sharing** | `REPORT` | `1.0` | 2026-12-03 | `Approved` | [2026-12-03_RELEASES_IMPLEMENTATION-REPORT_V1-204-0-CAMPUS-WIFI-AND-PARENT-SHARING_V1.md](19_RELEASES_CHANGELOG/2026-12-03_RELEASES_IMPLEMENTATION-REPORT_V1-204-0-CAMPUS-WIFI-AND-PARENT-SHARING_V1.md) | 02_INSTALLATION_DEPLOYMENT, 08_EXAMINATION, 12_RBAC_SECURITY, 15_INTEGRATIONS, 19_RELEASES_CHANGELOG |
 | **Release & Change Management Runtime Synchronization Report** | `REPORT` | `1.0` | 2026-11-10 | `Approved` | [2026-11-10_RELEASES_IMPLEMENTATION-REPORT_AUTOMATED-VERSIONING-AND-RUNTIME-SYNC_V1.md](19_RELEASES_CHANGELOG/2026-11-10_RELEASES_IMPLEMENTATION-REPORT_AUTOMATED-VERSIONING-AND-RUNTIME-SYNC_V1.md) | 01_ARCHITECTURE, 12_RBAC_SECURITY, 13_SYSADMIN_SETTINGS |
 | **Release Notes v1.76.0 — Homework Management & Universal Report Intelligence** | `CHANGELOG` | `1.0` | 2026-11-11 | `Approved` | [2026-11-11_RELEASES_CHANGELOG_RELEASE-NOTES-V1-76-0_V1.md](19_RELEASES_CHANGELOG/2026-11-11_RELEASES_CHANGELOG_RELEASE-NOTES-V1-76-0_V1.md) | 03_ACADEMIC_MANAGEMENT, 11_REPORTS_EXPORTS, 19_RELEASES_CHANGELOG |
 | **Release Notes v1.87.0 — Homework & Assignment Management Enhancement** | `CHANGELOG` | `1.0` | 2026-11-12 | `Approved` | [2026-11-12_RELEASES_CHANGELOG_RELEASE-NOTES-V1-87-0_V1.md](19_RELEASES_CHANGELOG/2026-11-12_RELEASES_CHANGELOG_RELEASE-NOTES-V1-87-0_V1.md) | 03_ACADEMIC_MANAGEMENT, 04_STUDENT_MANAGEMENT, 05_TEACHER_MANAGEMENT, 11_REPORTS_EXPORTS, 19_RELEASES_CHANGELOG |
@@ -793,8 +794,12 @@
 | `PrathamOne_EduOS_Commercial_One_Pager.html` | `assets/commercial` | 16.7 KB | [PrathamOne_EduOS_Commercial_One_Pager.html](assets/commercial/PrathamOne_EduOS_Commercial_One_Pager.html) |
 | `PrathamOne_EduOS_Commercial_One_Pager.png` | `assets/commercial` | 293.6 KB | [PrathamOne_EduOS_Commercial_One_Pager.png](assets/commercial/PrathamOne_EduOS_Commercial_One_Pager.png) |
 | `PrathamOne_EduOS_Executive_Deck_v1.201.0.pptx` | `assets/commercial` | 399.0 KB | [PrathamOne_EduOS_Executive_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Executive_Deck_v1.201.0.pptx) |
+| `PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pdf` | `assets/commercial` | 212.4 KB | [PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pdf](assets/commercial/PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pdf) |
+| `PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pptx` | `assets/commercial` | 183.3 KB | [PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pptx](assets/commercial/PrathamOne_EduOS_India_Benchmark_And_90Day_Growth_Blueprint_v1.203.0.pptx) |
 | `PrathamOne_EduOS_Institute_Operations_and_Data_Control.pdf` | `assets/commercial` | 231.5 KB | [PrathamOne_EduOS_Institute_Operations_and_Data_Control.pdf](assets/commercial/PrathamOne_EduOS_Institute_Operations_and_Data_Control.pdf) |
 | `PrathamOne_EduOS_Institute_Operations_and_Data_Control.pptx` | `assets/commercial` | 340.6 KB | [PrathamOne_EduOS_Institute_Operations_and_Data_Control.pptx](assets/commercial/PrathamOne_EduOS_Institute_Operations_and_Data_Control.pptx) |
+| `PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pdf` | `assets/commercial` | 262.4 KB | [PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pdf](assets/commercial/PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pdf) |
+| `PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pptx` | `assets/commercial` | 183.7 KB | [PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pptx](assets/commercial/PrathamOne_EduOS_Module_Wise_Sales_Pricing_Blueprint_v1.202.0.pptx) |
 | `PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_Deck_v1.201.0.pptx` | `assets/commercial` | 184.6 KB | [PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_Deck_v1.201.0.pptx](assets/commercial/PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_Deck_v1.201.0.pptx) |
 | `PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_v1.201.0.pdf` | `assets/commercial` | 296.8 KB | [PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_v1.201.0.pdf](assets/commercial/PrathamOne_EduOS_Partner_Customer_Panel_Blueprint_v1.201.0.pdf) |
 | `PrathamOne_EduOS_Pitch_Deck.pdf` | `assets/commercial` | 802.8 KB | [PrathamOne_EduOS_Pitch_Deck.pdf](assets/commercial/PrathamOne_EduOS_Pitch_Deck.pdf) |
