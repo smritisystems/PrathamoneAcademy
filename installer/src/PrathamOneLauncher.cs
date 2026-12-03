@@ -40,8 +40,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Smritisys & AITDL Networks")]
 [assembly: AssemblyProduct("PrathamOne EduOS")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 PrathamOne EduOS")]
-[assembly: AssemblyVersion("1.202.0.0")]
-[assembly: AssemblyFileVersion("1.202.0.0")]
+[assembly: AssemblyVersion("1.203.0.0")]
+[assembly: AssemblyFileVersion("1.203.0.0")]
 
 namespace PrathamOne
 {
@@ -628,7 +628,7 @@ namespace PrathamOne
 
             // Footer Label
             lblSplashFooter = new Label();
-            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.202.0";
+            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.203.0";
             lblSplashFooter.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular);
             lblSplashFooter.ForeColor = Color.FromArgb(130, 150, 172);
             lblSplashFooter.BackColor = SplashCanvasColor;
