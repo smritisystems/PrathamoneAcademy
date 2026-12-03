@@ -101,9 +101,9 @@ def verify_hosted(skip_frontend_build: bool = False) -> list[str]:
     failures: list[str] = []
 
     if not skip_frontend_build:
-        res_build = subprocess.run(["npm", "run", "build"], cwd=str(FRONTEND_DIR), shell=True)
+        res_build = subprocess.run(["npm", "run", "build:hygiene"], cwd=str(FRONTEND_DIR), shell=True)
         if res_build.returncode != 0:
-            failures.append("Frontend production build (npm run build) failed")
+            failures.append("Frontend production build (npm run build:hygiene) failed")
             return failures
     dist_index = FRONTEND_DIR / "dist" / "index.html"
     if not dist_index.is_file():

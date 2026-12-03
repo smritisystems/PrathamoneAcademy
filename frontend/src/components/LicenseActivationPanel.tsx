@@ -11,12 +11,13 @@
  *
  * @version     1.0.0
  * @created     2026-11-14
- * @updated     2026-11-30
+ * @updated     2026-12-03
  *
  * @description Institution-scoped activation and refresh of signed software licenses.
  */
 
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Clock,
@@ -30,9 +31,13 @@ import {
   ShieldOff,
   Star,
   Upload,
+  CheckCircle2,
+  Lock,
+  ArrowUpRight,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { licenseApi, type LicenseActivationOption } from '../api/endpoints'
+import { isLicenseModuleEnabled } from '../config/modules'
 import CustomerLicenseReactivation, { LicenseChoiceCards } from './common/CustomerLicenseReactivation'
 import { APP_CONFIG } from '../config/appConfig'
 import { useEditModeStore } from '../store/editModeStore'
@@ -58,6 +63,59 @@ interface LicenseActivationPanelProps {
   institutionId?: number
   editScope: string
 }
+
+interface PlanModulePackSpec {
+  id: string
+  name: string
+  addonPrice: string
+  summary: string
+  moduleKeys: string[]
+}
+
+const COMMERCIAL_PLAN_MODULE_PACKS: PlanModulePackSpec[] = [
+  {
+    id: 'core',
+    name: 'Campus Core OS',
+    addonPrice: 'Base Foundation',
+    summary: 'Dashboard, Students Master, Academic Structure, Staff RBAC & .edu v3 Backups',
+    moduleKeys: ['core', 'dashboard', 'students', 'academic_management', 'staff', 'administration', 'housekeeping'],
+  },
+  {
+    id: 'crm',
+    name: 'Pack 1 · Admissions & Growth CRM',
+    addonPrice: '+₹3,999 / yr',
+    summary: '9-Tab Admissions Pipeline, Forms & KYC Print Studio, 1-Click Bulk Import/Export',
+    moduleKeys: ['crm', 'forms', 'data_management'],
+  },
+  {
+    id: 'fees',
+    name: 'Pack 2 · Revenue & Fee Control',
+    addonPrice: '+₹5,999 / yr',
+    summary: 'Fees & Installments, Concessions, Scholarships, Daily Expenses & Budgeting',
+    moduleKeys: ['billing', 'accounting', 'reports'],
+  },
+  {
+    id: 'ops',
+    name: 'Pack 3 · Attendance, Schedule & Comms',
+    addonPrice: '+₹3,999 / yr',
+    summary: 'High-Speed QR/Kiosk Attendance, Weekly Timetable, Tasks & WhatsApp/SMS Alerts',
+    moduleKeys: ['attendance', 'planning', 'communication'],
+  },
+  {
+    id: 'academic_pay',
+    name: 'Pack 4 · Exams, Homework & Payroll',
+    addonPrice: '+₹5,999 / yr',
+    summary: 'Negative-Marking Exams, Rank Cards, Homework Studio & Teacher Session Payroll',
+    moduleKeys: ['examinations', 'homework', 'payroll'],
+  },
+  {
+    id: 'smart_class',
+    name: 'Pack 5 · Smart Classroom & Portal',
+    addonPrice: '+₹4,999 / yr',
+    summary: 'Interactive EduBoard, Courses & Digital Library, Video Studio & CodeX Privacy',
+    moduleKeys: ['eduboard', 'study_materials', 'video_studio', 'developer_tools'],
+  },
+]
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -1254,6 +1312,73 @@ export default function LicenseActivationPanel({ institutionId, editScope }: Lic
                 variant="card"
               />
             )}
+
+            {/* Plan & Module Entitlement Matrix */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4" data-testid="plan-module-matrix">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Plan &amp; Module Entitlements</h3>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Active edition: <span className="font-semibold text-slate-800">{licenseStatus?.edition || (isTrainingMode ? 'Training Sandbox' : 'Evaluation / Trial')}</span>
+                    {' · '}Starter upgrades receive <span className="font-semibold text-emerald-700">100% pro-rata credit</span> toward Professional Institute.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    to="/install"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <span>Campus Wi-Fi &amp; Device Setup</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
+                  <a
+                    href="https://wa.me/919323023007?text=Hi%20PrathamOne%20Team%2C%20I%20would%20like%20to%20upgrade%20our%20PrathamOne%20EduOS%20license%20to%20Professional%20Institute."
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <span>Upgrade Plan (Save 34% on Pro)</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+              </div>
+
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {COMMERCIAL_PLAN_MODULE_PACKS.map((pack) => {
+                  const unlockedCount = pack.moduleKeys.filter((k) =>
+                    isLicenseModuleEnabled(licenseStatus, k, isTrainingMode)
+                  ).length
+                  const isPackActive = unlockedCount === pack.moduleKeys.length
+                  const isPartial = unlockedCount > 0 && unlockedCount < pack.moduleKeys.length
+                  return (
+                    <div
+                      key={pack.id}
+                      className={`rounded-lg border p-3 text-xs ${
+                        isPackActive
+                          ? 'border-emerald-200 bg-white'
+                          : isPartial
+                          ? 'border-amber-200 bg-amber-50/40'
+                          : 'border-amber-200 bg-amber-50/60'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-bold text-slate-900">{pack.name}</span>
+                        {isPackActive ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                            <CheckCircle2 className="h-3 w-3" /> Active
+                          </span>
+                        ) : (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                            <Lock className="h-3 w-3" /> {isPartial ? 'Partial' : pack.addonPrice}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-600">{pack.summary}</p>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
           </>
         )}
       </section>

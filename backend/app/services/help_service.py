@@ -11,15 +11,19 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-11
-#  * @updated     2026-11-29
+#  * @updated     2026-12-03
 #  *
-#  * @description Service layer for PrathamOne EduOS Help & About Centre: seeding, unified search, contextual routing, support ticketing, CMS governance, product/company info, and restricted system health telemetry.
+#  * @description Service layer for PrathamOne EduOS Help & About Centre: seeding, unified search, contextual routing, support ticketing, CMS governance, product/company info, restricted system health telemetry, and campus LAN onboarding helpers.
 #  */
 
+import ipaddress
 import json
+import os
 import secrets
+import socket
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_, desc, func, or_, select, text
@@ -1829,3 +1833,171 @@ async def update_support_request_status(
     )
     await db.flush()
     return await get_support_request(db, req.id, actor)  # type: ignore
+
+
+def _candidate_pki_asset_dirs() -> List[Path]:
+    """Return ordered directories where Desktop PKI assets may reside."""
+    candidates: List[Path] = []
+    data_root = os.getenv("PRATHAM_DATA_ROOT", "").strip()
+    if data_root:
+        candidates.append(Path(data_root) / "assets")
+    app_root = Path(__file__).resolve().parents[3]
+    candidates.append(app_root / "assets")
+    candidates.append(app_root / "installer" / "assets")
+    program_data = os.getenv("ProgramData", r"C:\ProgramData").strip()
+    if program_data:
+        candidates.append(Path(program_data) / "PrathamOneEduOS" / "assets")
+    return candidates
+
+
+def resolve_local_ca_cert_path() -> Optional[Path]:
+    """Locate the local root CA certificate (.cer) used to trust desktop HTTPS on campus LAN."""
+    for folder in _candidate_pki_asset_dirs():
+        candidate = folder / "Smritisys_AITDL_Local_CA.cer"
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def _has_server_ssl_cert() -> bool:
+    for folder in _candidate_pki_asset_dirs():
+        candidate = folder / "prathamone_ssl_cert.pem"
+        try:
+            if candidate.is_file():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _discover_lan_ipv4_addresses() -> List[str]:
+    """Discover private RFC1918 LAN IPv4 addresses bound on this host without sending network traffic."""
+    discovered: List[str] = []
+
+    def _add_if_lan_ipv4(raw_ip: Optional[str]) -> None:
+        if not raw_ip:
+            return
+        try:
+            ip_obj = ipaddress.ip_address(str(raw_ip).strip())
+        except ValueError:
+            return
+        if (
+            ip_obj.version == 4
+            and ip_obj.is_private
+            and not ip_obj.is_loopback
+            and not ip_obj.is_link_local
+            and not ip_obj.is_unspecified
+        ):
+            ip_text = str(ip_obj)
+            if ip_text not in discovered:
+                discovered.append(ip_text)
+
+    # Probe active default outbound route (UDP connect does not transmit packets)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 80))
+            _add_if_lan_ipv4(sock.getsockname()[0])
+    except OSError:
+        pass
+
+    # Include any secondary active private NICs attached to the host
+    try:
+        hostname = socket.gethostname()
+        _, _, ip_list = socket.gethostbyname_ex(hostname)
+        for addr in ip_list:
+            _add_if_lan_ipv4(addr)
+    except OSError:
+        pass
+
+    return discovered
+
+
+def get_lan_access_details(
+    request_scheme: Optional[str] = None,
+    request_host: Optional[str] = None,
+    request_port: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Build safe Campus Wi-Fi / LAN onboarding URLs and CA trust metadata for multi-device setup.
+    Hosted cloud deployments omit host NIC discovery and return only the active origin.
+    """
+    runtime_target = settings.runtime_target
+    scheme = (request_scheme or "").strip().lower()
+    if scheme not in ("http", "https"):
+        scheme = "https" if _has_server_ssl_cert() else "http"
+
+    try:
+        default_port = int(os.getenv("PORT") or 2026)
+    except (TypeError, ValueError):
+        default_port = 2026
+    port = request_port if (isinstance(request_port, int) and 1 <= request_port <= 65535) else default_port
+
+    def _format_origin(host_val: str) -> str:
+        is_std = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+        return f"{scheme}://{host_val}" if is_std else f"{scheme}://{host_val}:{port}"
+
+    lan_urls: List[Dict[str, str]] = []
+    lan_ips: List[str] = []
+
+    if runtime_target == "desktop":
+        lan_ips = _discover_lan_ipv4_addresses()
+        for idx, ip_addr in enumerate(lan_ips):
+            origin = _format_origin(ip_addr)
+            lan_urls.append({
+                "label": "Campus Wi-Fi IPv4" if idx == 0 else f"Campus Wi-Fi IPv4 ({idx + 1})",
+                "host": ip_addr,
+                "base_url": origin,
+                "install_url": f"{origin}/install",
+            })
+
+        # Add local domain alias alongside LAN IPs
+        mdns_origin = _format_origin("prathamone.local")
+        lan_urls.append({
+            "label": "Local Network Alias",
+            "host": "prathamone.local",
+            "base_url": mdns_origin,
+            "install_url": f"{mdns_origin}/install",
+        })
+    elif request_host:
+        origin = _format_origin(request_host)
+        lan_urls.append({
+            "label": "Cloud Campus Portal",
+            "host": request_host,
+            "base_url": origin,
+            "install_url": f"{origin}/install",
+        })
+
+    if not lan_urls:
+        fallback_host = (request_host or "127.0.0.1").strip() or "127.0.0.1"
+        fallback_origin = _format_origin(fallback_host)
+        lan_urls.append({
+            "label": "This Workstation",
+            "host": fallback_host,
+            "base_url": fallback_origin,
+            "install_url": f"{fallback_origin}/install",
+        })
+
+    primary = lan_urls[0]
+    ca_cert_available = (runtime_target == "desktop") and (resolve_local_ca_cert_path() is not None)
+
+    return {
+        "runtime_target": runtime_target,
+        "scheme": scheme,
+        "port": port,
+        "lan_ips": lan_ips,
+        "lan_urls": lan_urls,
+        "primary_base_url": primary["base_url"],
+        "primary_install_url": primary["install_url"],
+        "ca_cert_available": ca_cert_available,
+        "ca_cert_filename": "Smritisys_AITDL_Local_CA.cer",
+        "ca_cert_download_endpoint": "/api/v1/help/lan-ca-cert",
+        "multi_device_steps": [
+            "Connect reception laptops, teacher tablets, or phones to the same institute Wi-Fi router as this main computer.",
+            "Scan the Campus QR Code (or type the Campus Wi-Fi URL into Chrome, Edge, or Safari).",
+            "If prompted for local HTTPS security on a new LAN device, download and install the Campus Root Certificate (.cer) once.",
+            "Tap 'Install App' / 'Add to Home Screen' to pin PrathamOne EduOS on that device.",
+        ],
+    }

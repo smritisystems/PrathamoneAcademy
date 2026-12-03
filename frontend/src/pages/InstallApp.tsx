@@ -11,13 +11,14 @@
  *
  * @version     1.0.0
  * @created     2026-11-04
- * @updated     2026-11-28
+ * @updated     2026-12-03
  *
- * @description Dedicated Progressive Web App installation portal with platform-specific setup guides and launch actions.
+ * @description Dedicated Progressive Web App installation portal with platform-specific setup guides, Campus Wi-Fi LAN QR onboarding card, and launch actions.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import QRCode from 'qrcode';
 import { ContextualHelpButton } from '../components/common';
 import {
   Download,
@@ -29,6 +30,7 @@ import {
   Chrome,
   ShieldCheck,
   Zap,
+  Wifi,
   WifiOff,
   RefreshCw,
   Sparkles,
@@ -36,11 +38,17 @@ import {
   Monitor,
   Share2,
   PlusSquare,
-  Globe
+  Globe,
+  Copy,
+  Check,
+  QrCode,
+  FileKey2,
 } from 'lucide-react';
 import { usePWA, PlatformType } from '../hooks/usePWA';
 import { useBranding } from '../config/branding';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { helpApi } from '../api/endpoints';
+import type { HelpLanAccessResponse } from '../types';
 
 export default function InstallApp() {
   const branding = useBranding();
@@ -54,7 +62,96 @@ export default function InstallApp() {
   });
   const [installing, setInstalling] = useState(false);
   const [installSuccess, setInstallSuccess] = useState(false);
+  const [lanInfo, setLanInfo] = useState<HelpLanAccessResponse | null>(null);
+  const [lanLoading, setLanLoading] = useState(true);
+  const [selectedLanUrl, setSelectedLanUrl] = useState<string>('');
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [downloadingCert, setDownloadingCert] = useState(false);
+  const [certDownloadNotice, setCertDownloadNotice] = useState<string | null>(null);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    let active = true;
+    const loadLanInfo = async () => {
+      try {
+        setLanLoading(true);
+        const res = await helpApi.getLanAccess();
+        if (!active) return;
+        const data = res.data;
+        setLanInfo(data);
+        const fallbackOrigin =
+          typeof window !== 'undefined' ? `${window.location.origin}/install` : '';
+        setSelectedLanUrl(data.primary_install_url || fallbackOrigin);
+      } catch {
+        if (!active) return;
+        const fallbackOrigin =
+          typeof window !== 'undefined' ? `${window.location.origin}/install` : '';
+        setSelectedLanUrl(fallbackOrigin);
+      } finally {
+        if (active) setLanLoading(false);
+      }
+    };
+    loadLanInfo();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedLanUrl) {
+      setQrDataUrl('');
+      return;
+    }
+    QRCode.toDataURL(selectedLanUrl, {
+      width: 220,
+      margin: 1,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {
+        if (active) setQrDataUrl('');
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedLanUrl]);
+
+  const handleCopyLanUrl = async () => {
+    if (!selectedLanUrl) return;
+    try {
+      await navigator.clipboard.writeText(selectedLanUrl);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 2500);
+    } catch {
+      // Fallback ignored if clipboard blocked
+    }
+  };
+
+  const handleDownloadCaCert = async () => {
+    try {
+      setDownloadingCert(true);
+      setCertDownloadNotice(null);
+      const res = await helpApi.downloadLanCaCert();
+      const blob = res.data instanceof Blob ? res.data : new Blob([res.data], { type: 'application/pkix-cert' });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = lanInfo?.ca_cert_filename || 'Smritisys_AITDL_Local_CA.cer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+      setCertDownloadNotice('Campus Root Certificate downloaded. Install into Trusted Root / Device Profile once on LAN devices.');
+    } catch {
+      setCertDownloadNotice('Certificate file unavailable or requires Desktop host mode.');
+    } finally {
+      setDownloadingCert(false);
+    }
+  };
 
   const handleInstallClick = async () => {
     setInstalling(true);
@@ -205,6 +302,137 @@ export default function InstallApp() {
             <p className="text-xs text-slate-600 leading-relaxed">
               No large downloads or app store approval waits. Automatically refreshes to latest release seamlessly.
             </p>
+          </div>
+        </div>
+      </div>
+
+      {/* ────────────────────────────────────────────────────────────────────────── */}
+      {/* CAMPUS WI-FI & MULTI-DEVICE LAN ONBOARDING (5-MIN SETUP)                  */}
+      {/* ────────────────────────────────────────────────────────────────────────── */}
+      <div
+        data-testid="campus-lan-qr-card"
+        className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-xs space-y-5"
+      >
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-50 text-indigo-700 border border-indigo-200">
+              <Wifi className="w-3.5 h-3.5" />
+              <span>5-Min Campus Wi-Fi Multi-Device Setup</span>
+            </div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Connect Reception Laptops, Faculty Tablets &amp; Phones
+            </h2>
+            <p className="text-xs text-slate-600 max-w-2xl">
+              Scan this QR code from any phone, tablet, or second reception PC connected to the same coaching institute Wi-Fi to launch and install PrathamOne EduOS instantly.
+            </p>
+          </div>
+          {lanInfo?.runtime_target === 'desktop' && (
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-700 shrink-0">
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <span>Desktop LAN Host • {lanInfo.scheme.toUpperCase()} :{lanInfo.port}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+          {/* QR Box */}
+          <div className="lg:col-span-4 flex flex-col items-center justify-center p-5 bg-slate-50 border border-slate-200 rounded-2xl text-center space-y-3">
+            {qrDataUrl ? (
+              <div className="p-2.5 bg-white rounded-2xl border border-slate-200 shadow-xs">
+                <img
+                  src={qrDataUrl}
+                  alt="Campus Wi-Fi Setup QR Code"
+                  className="w-44 h-44 object-contain"
+                />
+              </div>
+            ) : (
+              <div className="w-44 h-44 rounded-2xl border border-dashed border-slate-300 bg-white flex flex-col items-center justify-center text-slate-400 text-xs gap-2">
+                <QrCode className="w-8 h-8" />
+                <span>{lanLoading ? 'Detecting campus Wi-Fi...' : 'QR ready after network check'}</span>
+              </div>
+            )}
+            <p className="text-[11px] font-semibold text-slate-600">
+              Scan with Phone Camera or QR Scanner
+            </p>
+          </div>
+
+          {/* URL Selector + Trust Cert + 4-Step Guide */}
+          <div className="lg:col-span-8 space-y-4">
+            {lanInfo && lanInfo.lan_urls.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {lanInfo.lan_urls.map((item) => {
+                  const active = selectedLanUrl === item.install_url;
+                  return (
+                    <button
+                      key={item.install_url}
+                      type="button"
+                      onClick={() => setSelectedLanUrl(item.install_url)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                        active
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {item.label}: <span className="font-mono">{item.host}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <div className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 font-mono text-xs text-slate-800 truncate">
+                {selectedLanUrl || (typeof window !== 'undefined' ? `${window.location.origin}/install` : '—')}
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyLanUrl}
+                disabled={!selectedLanUrl}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+              >
+                {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedUrl ? 'Copied LAN URL' : 'Copy LAN URL'}</span>
+              </button>
+              {lanInfo?.ca_cert_available && (
+                <button
+                  type="button"
+                  onClick={handleDownloadCaCert}
+                  disabled={downloadingCert}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                >
+                  <FileKey2 className="w-3.5 h-3.5" />
+                  <span>{downloadingCert ? 'Downloading...' : 'Trust Cert (.cer)'}</span>
+                </button>
+              )}
+            </div>
+
+            {certDownloadNotice && (
+              <div className="px-3.5 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                {certDownloadNotice}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              {(lanInfo?.multi_device_steps?.length
+                ? lanInfo.multi_device_steps
+                : [
+                    'Connect reception laptops, teacher tablets, or phones to the same institute Wi-Fi router as this computer.',
+                    'Scan the QR code or open the Campus Wi-Fi URL in Chrome, Edge, or Safari.',
+                    'If prompted for local HTTPS trust on a LAN device, download and install the Campus Root Certificate (.cer) once.',
+                    'Tap Install App or Add to Home Screen for standalone 1-click daily access.',
+                  ]
+              ).map((stepText, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/80 text-xs text-slate-700"
+                >
+                  <span className="w-5 h-5 rounded-full bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                    {idx + 1}
+                  </span>
+                  <span className="leading-relaxed">{stepText}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>

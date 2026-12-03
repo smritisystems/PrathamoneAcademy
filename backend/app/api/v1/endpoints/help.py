@@ -11,13 +11,13 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-11
-#  * @updated     2026-11-29
+#  * @updated     2026-12-03
 #  *
-#  * @description REST API endpoints for the customer-facing Help & About Centre, contextual guides, unified search, support ticketing, CMS governance, and restricted system info.
+#  * @description REST API endpoints for the customer-facing Help & About Centre, contextual guides, unified search, support ticketing, CMS governance, restricted system info, and campus Wi-Fi LAN onboarding.
 #  */
 
 from typing import List, Literal, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -333,6 +333,40 @@ async def get_system_info(
         current_user.institution_id,
         frontend_version=frontend_version,
         frontend_build=frontend_build,
+    )
+
+
+@router.get("/lan-access")
+async def get_lan_access_info(
+    request: Request,
+    current_user: User = Depends(get_current_active_user),
+):
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    scheme = forwarded_proto if forwarded_proto in ("http", "https") else request.url.scheme
+    return help_service.get_lan_access_details(
+        request_scheme=scheme,
+        request_host=request.url.hostname,
+        request_port=request.url.port,
+    )
+
+
+@router.get("/lan-ca-cert")
+async def download_local_ca_certificate(
+    current_user: User = Depends(get_current_active_user),
+):
+    cert_path = help_service.resolve_local_ca_cert_path()
+    if not cert_path:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Campus Root CA certificate is not present on this server.",
+        )
+    return Response(
+        content=cert_path.read_bytes(),
+        media_type="application/pkix-cert",
+        headers={
+            "Content-Disposition": 'attachment; filename="Smritisys_AITDL_Local_CA.cer"',
+            "Cache-Control": "no-store",
+        },
     )
 
 

@@ -11,16 +11,17 @@
  *
  * @version     1.0.0
  * @created     2026-11-06
- * @updated     2026-11-16
+ * @updated     2026-12-03
  *
- * @description Official Printable Graphical Student Report Card modal with A4 transcript layout, progress bars, and analytics.
+ * @description Official Printable Graphical Student Report Card modal with A4 transcript layout, progress bars, analytics, and parent WhatsApp/link sharing.
  */
 
 import React, { useState, useEffect } from 'react'
 import { PrintFooter, useUniversalPrint } from './printing'
+import ShareModal from './ShareModal'
 import {
   X, Printer, Award, User, GraduationCap, CheckCircle2,
-  XCircle, AlertCircle, TrendingUp, Calendar, Trophy, Download
+  XCircle, AlertCircle, TrendingUp, Calendar, Trophy, Download, Share2
 } from 'lucide-react'
 import { examinationsApi } from '../api/endpoints'
 import type { StudentReportCardData } from '../types'
@@ -46,6 +47,7 @@ export default function ReportCardModal({
   const { openPrint, PrintModal } = useUniversalPrint()
   const [loading, setLoading] = useState<boolean>(false)
   const [report, setReport] = useState<StudentReportCardData | null>(initialData || null)
+  const [showShareModal, setShowShareModal] = useState<boolean>(false)
 
   useEffect(() => {
     if (initialData) {
@@ -133,6 +135,14 @@ export default function ReportCardModal({
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowShareModal(true)}
+              disabled={loading || !report}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg shadow-sm transition disabled:opacity-50"
+            >
+              <Share2 className="w-4 h-4" /> Share / WhatsApp
+            </button>
             <button
               onClick={handlePrint}
               disabled={loading || !report}
@@ -426,6 +436,19 @@ export default function ReportCardModal({
           }
         }
       `}</style>
+      {report && (
+        <ShareModal
+          isOpen={showShareModal}
+          onClose={() => setShowShareModal(false)}
+          documentType="REPORT_CARD"
+          recordId={report.student.id}
+          title={`${report.examination.name} Report Card — ${report.student.full_name}`}
+          recipientName={report.student.guardian_name || report.student.full_name}
+          recipientPhone={report.student.guardian_phone || ''}
+          defaultMessage={`${report.institution.name}: ${report.student.full_name} scored ${report.summary.percentage}% (Grade ${report.summary.grade}, Rank ${report.summary.class_rank}) in ${report.examination.name}.`}
+          onPrint={handlePrint}
+        />
+      )}
     </div>
   )
 }

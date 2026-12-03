@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-11-30
+ * @updated     2026-12-03
  *
  * @description Centralized API client functions mapping all backend endpoints for academic, fees, and students.
  */
@@ -83,7 +83,7 @@ import type {
   BackupDestination, DestinationTestResult, BackupDispatchResult,
   HelpCategory, HelpArticleSummary, HelpArticleDetail, HelpArticleRevision,
   HelpSearchResponse, ContextualHelpResolution, HelpProductAndVersionResponse,
-  HelpSystemInfoResponse, SupportRequestItem,
+  HelpSystemInfoResponse, HelpLanAccessResponse, SupportRequestItem,
   EduBoardContextResponse, EduBoardSettingsConfig, EduBoardSummaryItem,
   EduBoardDetailItem, EduBoardRevisionItem, EduBoardReportsSummary, EduBoardPageItem,
   EduBoardPreferencesResponse, EduBoardDisplayPrefsValues,
@@ -3470,6 +3470,11 @@ export const helpApi = {
 
   getSystemInfo: (params?: { frontend_version?: string; frontend_build?: string }) =>
     apiClient.get<HelpSystemInfoResponse>('/help/system-info', { params }),
+
+  getLanAccess: () => apiClient.get<HelpLanAccessResponse>('/help/lan-access'),
+
+  downloadLanCaCert: () =>
+    apiClient.get<Blob>('/help/lan-ca-cert', { responseType: 'blob' }),
 
   getSupportRequests: (params?: { status?: string; request_type?: string }) =>
     apiClient.get<{ items: SupportRequestItem[]; total: number }>('/help/support-requests', { params }),

@@ -6149,6 +6149,27 @@ export interface HelpSystemInfoResponse {
   }
 }
 
+export interface HelpLanUrlItem {
+  label: string
+  host: string
+  base_url: string
+  install_url: string
+}
+
+export interface HelpLanAccessResponse {
+  runtime_target: 'desktop' | 'hosted' | string
+  scheme: string
+  port: number
+  lan_ips: string[]
+  lan_urls: HelpLanUrlItem[]
+  primary_base_url: string
+  primary_install_url: string
+  ca_cert_available: boolean
+  ca_cert_filename: string
+  ca_cert_download_endpoint: string
+  multi_device_steps: string[]
+}
+
 export type SupportRequestType = 'support_request' | 'bug_report' | 'feature_request' | 'feedback'
 export type SupportRequestStatus = 'open' | 'in_progress' | 'waiting_on_customer' | 'resolved' | 'closed'
 

@@ -47,7 +47,7 @@ import NepRoadmapModal from './common/NepRoadmapModal'
 import { BottomBarDrawer } from './common/BottomBarDrawer'
 import { ErrorScreen } from './ErrorScreen'
 import { findModuleByPath, getPathLicenseModuleKey, isLicenseModuleEnabled } from '../config/modules'
-import { generateErrorReferenceId } from '../utils/errorTaxonomy'
+import { createSafeDiagnostics, generateErrorReferenceId } from '../utils/errorTaxonomy'
 import { FlaskConical, ShieldCheck } from 'lucide-react'
 
 // Fallback authoritative academic sessions ensuring zero blank dropdown states
@@ -472,15 +472,10 @@ export default function Layout() {
                     isInline
                     fallbackTitle={`${modLabel} is Locked on Current Plan`}
                     fallbackMessage={`Your ${licenseStatus?.edition || 'current'} license does not include the ${modLabel} module (${pathLicenseKey}). Upgrade to Professional Institute or activate this add-on pack to unlock it immediately.`}
-                    diagnostics={{
-                      errorId: generateErrorReferenceId(),
-                      category: 'MODULE_LOCKED',
-                      technicalReason: `Module entitlement '${pathLicenseKey}' disabled on ${licenseStatus?.mode || 'active'} license`,
+                    diagnostics={createSafeDiagnostics(generateErrorReferenceId(), 'MODULE_LOCKED', {
                       route: location.pathname,
-                      timestamp: new Date().toISOString(),
-                      appVersion: import.meta.env.VITE_APP_VERSION || '1.0.0',
-                      onlineStatus: typeof navigator !== 'undefined' ? navigator.onLine : true,
-                    }}
+                      httpStatus: 423,
+                    })}
                   />
                 )
               }
