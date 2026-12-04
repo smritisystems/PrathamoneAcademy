@@ -173,26 +173,32 @@ Run `python scripts/manage_headers.py check` before completing your work. It mus
 
 ---
 
-## 6. RELEASE BUILD & SECURITY GATE GOVERNANCE POLICY (RULE 018)
+## 6. RELEASE BUILD, ZERO-SKIP ASSESSMENT & PROVENANCE GOVERNANCE POLICY (RULE 018)
 
-### Permanent Release Build & Security Gate Policy
+### Permanent Zero-Skip Release Build & Cryptographic Provenance Policy
 
-1. **Zero `--skip-gate1` or `--skip-gate2` on Release Builds:**
-   - Whenever building a release payload or Windows desktop installer (`build_staging/build_release.py`), **NEVER** pass `--skip-gate1` or `--skip-gate2`.
+1. **Zero `--skip-gate1`, `--skip-gate2`, `--skip-tests`, or `--skip-frontend` on Release Builds:**
+   - Whenever building a production release payload or Windows desktop installer (`build_staging/build_release.py`), **NEVER** pass `--skip-gate1`, `--skip-gate2`, `--skip-tests`, or `--skip-frontend`. Any bypass flag passed in `--archive-release` / `--mode production` is hard-blocked (non-zero exit).
    - Always execute the full canonical command:
      ```bash
      python build_staging/build_release.py --archive-release
      ```
-2. **Automatic Gate 1 Trigger on Backend / Entrypoint Changes:**
-   - Any change to `backend/run_server.py`, `backend/app/**/*.py`, `backend/alembic/versions/*.py`, or `installer/src/*.cs` requires full Gate 1 compilation (`.pyd` protection for `app/core/` & `app/services/` + native C# launcher recompilation) and Gate 2 integrity manifest regeneration (`_EXPECTED_PYD_MANIFEST` embedded in `prathamone_backend.exe` + `integrity_manifest.json`) before packaging the installer.
-3. **Pre-Build Mandatory Verification Checklist (Agent Must Run Automatically Before Packaging):**
-   - Run `python scripts/manage_headers.py check` (must report 100% pass).
-   - Run `python tools/docs_manager.py validate` (0 errors).
-   - Run `python installer/verify_release_policy.py --strict` (0 policy gaps).
-   - Verify `alembic heads` has a single linear head and matches `system_version_history` expectations.
-4. **Post-Build Smoke Gate:**
-   - Verify that the generated `build_staging/release_payload` contains freshly compiled `.pyd` binaries matching the current `VERSION` and valid Gate 2 integrity manifests (`python installer/verify_release_policy.py --strict --post-build` and Gate 4 `verify_build.py`) before marking any release ready for installation.
-5. Also see [CLAUDE.md](file:///f:/PrashantAcademy/CLAUDE.md) and [GEMINI.md](file:///f:/PrashantAcademy/GEMINI.md) for synchronized agent enforcement.
+2. **Gate 0 — Version, Schema & Clean Git Parity (`scripts/assess_release_readiness.py --gate 0`):**
+   - Synchronized version parity required across `VERSION` (when present), `package.json`, `frontend/package.json`, `installer/installer_config.json` (when present), `backend/app/core/config.py`, `installer/prathamone_setup.iss`, `installer/src/*.cs`, and `backend/app/release_manifest.json`.
+   - Linear single Alembic head verified via AST DAG scan (`064_system_version_history` or current linear head).
+   - Production builds reject dirty workspaces (`git status --porcelain` uncommitted edits or untracked source files).
+3. **Gate 1 — Cryptographic Provenance (`build_provenance.json`):**
+   - Generate deterministic `build_provenance.json` capturing `git_commit_sha`, `source_fingerprints` (all `.py`, `.cs`, `.iss`, and frontend sources), `compiled_binary_fingerprints` (`.pyd`, `prathamone_backend.exe`, `PrathamOneLauncher.exe` / `PrathamOne.exe`, `StopPrathamOne.exe` with binary + source SHA-256), `python_version_and_abi`, `toolchain_versions` (Cython, Nuitka/PyInstaller, `csc.exe`, Node/Vite, `ISCC.exe`), `frontend_lockfile_sha256`, `build_timestamp_utc`, `build_configuration`, and `payload_inventory`.
+   - Never rely exclusively on file timestamps: reject any compiled binary whose recorded `source_sha256` disagrees with the current workspace source SHA-256.
+4. **Gate 2 — Complete Finalized Payload Verification (`integrity_manifest.json` + `integrity_manifest.sha256`):**
+   - Validate the entire finalized `release_payload/` directory against canonical rules and `build_provenance.json`, explicitly failing on missing files, unexpected/stray files, byte-for-byte SHA-256 mismatches, stale artifacts, uncompiled `.py` files inside protected `backend/app/` or entrypoint paths, missing `.pyd` extensions, missing runtime/datastore/WebView2/frontend dependencies, or invalid directory structure.
+   - **No Self-Referential Checksum:** `integrity_manifest.json` must NEVER contain its own checksum; store its standalone SHA-256 digest in `integrity_manifest.sha256` and `build_provenance.json`.
+5. **Gate 3 — Mandatory Zero-Skip Test Execution Matrix (`release_assessment_report.json`):**
+   - Record every mandatory suite (`manage_headers.py check`, `docs_manager.py validate`, `verify_release_policy.py --strict`, Alembic linear head, backend `pytest` including `test_system_integrity.py` & `test_housekeeping.py`, frontend `npx tsc --noEmit`, `npm run build:hygiene`, `Footer.test.tsx`, `Housekeeping.test.tsx`, and C# 5 `PrathamOneLauncher.cs` static UTF-8/`&&` mnemonic guards) with explicit state `{PASS, FAIL, BLOCKED, NOT TESTED}`.
+   - Every suite must evaluate to `PASS` with zero skips (`-k` exclusions, `pytest.mark.skip`), zero timeouts, zero unavailable tools, and zero warning conversions.
+6. **Gate 4 — Smoke Probes & Archive Provenance Bundle:**
+   - Execute compiled payload smoke probes (`prathamone_backend.exe --integrity-check` and `--discover-backups`) before `ISCC.exe` compiles `PrathamOne_EduOS_Setup.exe`, run Gate 4 (`verify_build.py` + `verify_release_policy.py --strict --post-build`), and archive `build_provenance.json`, `integrity_manifest.json`, `integrity_manifest.sha256`, and `release_assessment_report.json` inside `dist/Released/`.
+7. Also see [CLAUDE.md](file:///f:/PrashantAcademy/CLAUDE.md) and [GEMINI.md](file:///f:/PrashantAcademy/GEMINI.md) for synchronized agent enforcement.
 
 ---
 

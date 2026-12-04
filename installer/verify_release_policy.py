@@ -249,6 +249,25 @@ class PolicyAuditor:
                 f"Missing Release Build & Security Gate enforcement (agents={policy_in_agents}, claude={policy_in_claude}, build_release={gates_wired})",
             )
 
+        assess_script = REPO_ROOT / "scripts" / "assess_release_readiness.py"
+        zero_skip_wired = (
+            assess_script.is_file()
+            and "assess_release_readiness" in build_rel_txt
+            and "enforce_no_release_bypasses" in build_rel_txt
+            and "build_provenance.json" in build_rel_txt
+            and "--skip-tests" in build_rel_txt
+        )
+        if zero_skip_wired:
+            self.ok(
+                "SEC-PROVENANCE-ZERO-SKIP",
+                "Zero-Skip Release Assessment, build_provenance.json, and complete Gate 2 integrity_manifest.json wired cleanly",
+            )
+        else:
+            self.fail(
+                "SEC-PROVENANCE-ZERO-SKIP",
+                "Missing scripts/assess_release_readiness.py or zero-skip Gate 1-4 provenance enforcement in build_release.py",
+            )
+
         # 7. Zero-plaintext .env DPAPI vault & SCRAM-SHA-256 installer hardening check
         vault_mod = REPO_ROOT / "backend" / "app" / "core" / "vault_secrets.py"
         if vault_mod.is_file() and "-A trust" not in iss_txt and "--seal-vault" in iss_txt and "scram-sha-256" in run_server_txt:
@@ -353,9 +372,30 @@ class PolicyAuditor:
             if not expected_hash or actual_hash != expected_hash:
                 mismatches += 1
         if compiled_pyds and mismatches == 0:
-            self.ok("POST-BUILD-MANIFEST", f"Gate 2 integrity_manifest.json verified ({len(compiled_pyds)} .pyd SHA-256 matches)")
+            self.ok("POST-BUILD-MANIFEST", f"Gate 2 backend integrity_manifest.json verified ({len(compiled_pyds)} .pyd SHA-256 matches)")
         else:
-            self.fail("POST-BUILD-MANIFEST", f"Gate 2 integrity_manifest.json failed ({mismatches} mismatches, {len(compiled_pyds)} .pyd files)")
+            self.fail("POST-BUILD-MANIFEST", f"Gate 2 backend integrity_manifest.json failed ({mismatches} mismatches, {len(compiled_pyds)} .pyd files)")
+
+        root_manifest = payload_dir / "integrity_manifest.json"
+        prov_file = payload_dir / "build_provenance.json"
+        if root_manifest.is_file() and prov_file.is_file():
+            from scripts.assess_release_readiness import verify_gate2_payload
+
+            g2_res = verify_gate2_payload(
+                repo_root=REPO_ROOT,
+                payload_dir=payload_dir,
+                provenance_path=prov_file,
+                mode="staging",
+            )
+            if g2_res["status"] == "PASS":
+                self.ok(
+                    "POST-BUILD-PROVENANCE",
+                    f"Gate 1/2 complete payload provenance verified ({g2_res.get('verified_file_count', 0)} files, non-self-referential)",
+                )
+            else:
+                self.fail("POST-BUILD-PROVENANCE", "; ".join(g2_res.get("errors", [])[:5]))
+        else:
+            self.fail("POST-BUILD-PROVENANCE", "Missing finalized build_provenance.json or complete integrity_manifest.json in release_payload/")
 
     def run_all(self, post_build: bool = False) -> bool:
         self.check_branding_and_assets()
