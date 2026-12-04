@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-06
-#  * @updated     2026-11-16
+#  * @updated     2026-12-04
 #  *
 #  * @description REST API endpoints for CodeX configurable feature activation, digit mapping management, and decoder access.
 #  */
@@ -32,7 +32,12 @@ from app.models.codex import (
     CodexScopeAssignment, CodexAuditLog, CodexTemporaryToken
 )
 from app.services.codex_service import (
-    CodeXService, validate_digit_map, encode_numeric_value, decode_coded_value
+    CodeXService,
+    validate_digit_map,
+    encode_numeric_value,
+    decode_coded_digits,
+    decode_coded_value,
+    format_decoded_phone,
 )
 
 router = APIRouter()
@@ -128,10 +133,11 @@ class EncodeTestRequest(BaseModel):
 
 
 class DecodeTestRequest(BaseModel):
-    code: str = Field(..., description="Coded string to decode back to number")
+    code: str = Field(..., description="Coded string to decode back to number or phone")
     profile_id: Optional[int] = None
     version: Optional[int] = None
     pin: Optional[str] = None
+    value_type: Optional[str] = Field(default="numeric", description="'numeric' or 'phone'")
 
 
 class GenerateQrRequest(BaseModel):
@@ -795,7 +801,7 @@ async def test_decode_value(
             decimal_sym = ver_snap.decimal_symbol
             negative_sym = ver_snap.negative_symbol
 
-    decoded_num, err = decode_coded_value(
+    decoded_digits, err = decode_coded_digits(
         coded_str=payload.code,
         digit_map=digit_map,
         prefix=prefix,
@@ -803,6 +809,12 @@ async def test_decode_value(
         decimal_symbol=decimal_sym,
         negative_symbol=negative_sym,
     )
+    decoded_num: Optional[float] = None
+    if not err and decoded_digits is not None:
+        try:
+            decoded_num = float(decoded_digits)
+        except ValueError:
+            err = f"Failed to parse numeric value from reconstructed string '{decoded_digits}'."
 
     if err:
         await CodeXService.log_audit(
@@ -834,10 +846,18 @@ async def test_decode_value(
         ip_address=request.client.host if request.client else None,
     )
 
+    val_type = (payload.value_type or "numeric").strip().lower()
+    if val_type == "phone":
+        formatted_val = format_decoded_phone(decoded_digits or "")
+    else:
+        formatted_val = f"₹ {decoded_num:,.2f}" if isinstance(decoded_num, float) else f"₹ {decoded_num:,}"
+
     return {
         "code": payload.code,
         "decoded_value": decoded_num,
-        "formatted_value": f"₹ {decoded_num:,.2f}" if isinstance(decoded_num, float) else f"₹ {decoded_num:,}",
+        "decoded_digits": decoded_digits,
+        "formatted_value": formatted_val,
+        "value_type": val_type,
         "profile_id": profile.id,
         "version_used": payload.version or profile.version,
     }

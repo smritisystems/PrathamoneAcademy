@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-08
- * @updated     2026-11-22
+ * @updated     2026-12-04
  *
  * @description Dedicated full-width interactive Kanban Pipeline workspace with stage progression, counsellor filtering, priority tags, and slide-over dossier inspection.
  */
@@ -32,6 +32,7 @@ import type { LeadItem, LeadDossierResponse, LeadKanbanResponse, Standard, Board
 import { useAuthStore, hasPermission } from '../../store/authStore'
 import { useEditModeStore } from '../../store/editModeStore'
 import { LockedButton } from '../../components/common'
+import CodexPhoneDisplay, { CodexPhoneActions } from '../../components/codex/CodexPhoneDisplay'
 import CrmHeader from './CrmHeader'
 import { NewLeadModal, FollowUpModal, DemoClassModal, ConvertToAdmissionModal, getStageBadge, getPriorityBadge } from './CrmModals'
 import LeadDossierDrawer from './LeadDossierDrawer'
@@ -216,6 +217,13 @@ export default function LeadPipelinePage() {
                             <p className="text-[11px] text-slate-500 truncate mt-0.5">
                               {item.class_display || 'Standard N/A'} • {item.interested_course || 'Foundation'}
                             </p>
+                            <CodexPhoneDisplay
+                              phone={item.phone}
+                              phoneCoded={item.phone_coded}
+                              phoneMasked={item.phone_masked}
+                              canDecode={Boolean(item._codex_phone?.can_decode ?? kanbanData?._codex_phone?.can_decode)}
+                              className="text-[10px] text-slate-400 mt-1 inline-flex"
+                            />
                           </div>
 
                           <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-100">
@@ -228,22 +236,13 @@ export default function LeadPipelinePage() {
                           {/* Quick Dial & Advancement */}
                           <div className="flex items-center justify-between pt-1" onClick={(e) => e.stopPropagation()}>
                             <div className="flex items-center gap-1">
-                              <a
-                                href={`tel:${item.phone}`}
-                                className="p-1 rounded-md text-slate-400 hover:text-primary-600 hover:bg-slate-100"
-                                title="Call"
-                              >
-                                <Phone className="w-3 h-3" />
-                              </a>
-                              <a
-                                href={`https://wa.me/${item.phone?.replace(/[^\d]/g, '')}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="p-1 rounded-md text-slate-400 hover:text-emerald-600 hover:bg-slate-100"
-                                title="WhatsApp"
-                              >
-                                <MessageSquare className="w-3 h-3" />
-                              </a>
+                              <CodexPhoneActions
+                                phone={item.phone}
+                                phoneCoded={item.phone_coded}
+                                phoneMasked={item.phone_masked}
+                                canDecode={Boolean(item._codex_phone?.can_decode ?? kanbanData?._codex_phone?.can_decode)}
+                                iconSizeClass="w-3 h-3"
+                              />
                             </div>
 
                             {st.nextStage && (

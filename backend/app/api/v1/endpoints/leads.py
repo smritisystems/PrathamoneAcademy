@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-07
-#  * @updated     2026-11-27
+#  * @updated     2026-12-04
 #  *
 #  * @description REST API router for Lead Management & CRM: Enquiries, Kanban Pipeline, Follow-ups, Demo Classes, and Lead-to-Admission Conversion.
 #  */
@@ -61,6 +61,7 @@ from app.services.auto_task_service import (
     create_automated_task,
     resolve_automated_tasks,
 )
+from app.services.codex_service import CodeXService
 
 router = APIRouter()
 
@@ -466,13 +467,22 @@ async def list_leads(
         .limit(limit)
     )
     results = (await db.execute(stmt)).scalars().all()
+    items, codex_meta = await CodeXService.mask_phone_records(
+        db=db,
+        institution_id=effective_inst_id,
+        user=current_user,
+        records=[serialize_lead(lead) for lead in results],
+        phone_fields=["phone", "guardian_phone"],
+        module="crm",
+    )
 
     return {
-        "items": [serialize_lead(lead) for lead in results],
+        "items": items,
         "total": total,
         "page": page,
         "limit": limit,
         "total_pages": (total + limit - 1) // limit if total > 0 else 1,
+        "_codex_phone": codex_meta,
     }
 
 
@@ -532,6 +542,16 @@ async def get_kanban_pipeline(
             "items": [serialize_lead(l) for l in leads],
         }
 
+    all_kanban_items = [item for col in columns.values() for item in col["items"]]
+    _, codex_meta = await CodeXService.mask_phone_records(
+        db=db,
+        institution_id=effective_inst_id,
+        user=current_user,
+        records=all_kanban_items,
+        phone_fields=["phone", "guardian_phone"],
+        module="crm",
+    )
+
     return {
         "columns": columns,
         "new": [l for l in columns["new_enquiry"]["items"]],
@@ -540,6 +560,7 @@ async def get_kanban_pipeline(
         "interested": [l for l in columns["interested"]["items"]],
         "admission_pending": [l for l in columns["admission_pending"]["items"]],
         "converted": [l for l in columns["converted"]["items"]],
+        "_codex_phone": codex_meta,
     }
 
 
@@ -777,7 +798,15 @@ async def create_lead(
     await db.commit()
     await db.refresh(new_lead)
 
-    return serialize_lead(new_lead)
+    masked_items, _ = await CodeXService.mask_phone_records(
+        db=db,
+        institution_id=effective_inst_id,
+        user=current_user,
+        records=[serialize_lead(new_lead)],
+        phone_fields=["phone", "guardian_phone"],
+        module="crm",
+    )
+    return masked_items[0]
 
 
 @router.get("/follow-ups")
@@ -935,6 +964,15 @@ async def list_all_follow_ups(
             "created_at": f.created_at.isoformat() if f.created_at else None,
         })
 
+    items, codex_meta = await CodeXService.mask_phone_records(
+        db=db,
+        institution_id=effective_inst_id,
+        user=current_user,
+        records=items,
+        phone_fields=["lead_phone"],
+        module="crm",
+    )
+
     return {
         "items": items,
         "total": total,
@@ -946,6 +984,7 @@ async def list_all_follow_ups(
             "upcoming_count": upcoming_count,
             "completed_count": completed_count,
         },
+        "_codex_phone": codex_meta,
     }
 
 
@@ -1045,6 +1084,15 @@ async def list_all_demo_classes(
             "created_at": d.created_at.isoformat() if d.created_at else None,
         })
 
+    items, codex_meta = await CodeXService.mask_phone_records(
+        db=db,
+        institution_id=effective_inst_id,
+        user=current_user,
+        records=items,
+        phone_fields=["lead_phone"],
+        module="crm",
+    )
+
     return {
         "items": items,
         "total": total,
@@ -1057,6 +1105,7 @@ async def list_all_demo_classes(
             "absent_count": absent_count,
             "avg_rating": avg_rating,
         },
+        "_codex_phone": codex_meta,
     }
 
 
@@ -1621,12 +1670,32 @@ async def get_lead_dossier(
             })
 
     dossier = serialize_lead(lead)
-    dossier["lead"] = serialize_lead(lead)
+    nested_lead = serialize_lead(lead)
+    masked_lead_records, codex_meta = await CodeXService.mask_phone_records(
+        db=db,
+        institution_id=effective_inst_id,
+        user=current_user,
+        records=[dossier, nested_lead],
+        phone_fields=["phone", "guardian_phone"],
+        module="crm",
+    )
+    if potential_students:
+        potential_students, _ = await CodeXService.mask_phone_records(
+            db=db,
+            institution_id=effective_inst_id,
+            user=current_user,
+            records=potential_students,
+            phone_fields=["phone"],
+            module="crm",
+        )
+    dossier = masked_lead_records[0]
+    dossier["lead"] = masked_lead_records[1]
     dossier["follow_ups"] = follow_up_items
     dossier["demo_classes"] = demo_items
     dossier["communication_history"] = comm_logs
     dossier["potential_duplicate_students"] = potential_students
     dossier["matched_students"] = potential_students
+    dossier["_codex_phone"] = codex_meta
 
     return dossier
 
@@ -1668,7 +1737,15 @@ async def update_lead(
     await db.commit()
     await db.refresh(lead)
 
-    return serialize_lead(lead)
+    masked_items, _ = await CodeXService.mask_phone_records(
+        db=db,
+        institution_id=effective_inst_id,
+        user=current_user,
+        records=[serialize_lead(lead)],
+        phone_fields=["phone", "guardian_phone"],
+        module="crm",
+    )
+    return masked_items[0]
 
 
 @router.patch("/{lead_id}/stage")
@@ -1743,7 +1820,15 @@ async def update_lead_stage(
     await db.commit()
     await db.refresh(lead)
 
-    return serialize_lead(lead)
+    masked_items, _ = await CodeXService.mask_phone_records(
+        db=db,
+        institution_id=effective_inst_id,
+        user=current_user,
+        records=[serialize_lead(lead)],
+        phone_fields=["phone", "guardian_phone"],
+        module="crm",
+    )
+    return masked_items[0]
 
 
 @router.post("/{lead_id}/follow-ups")

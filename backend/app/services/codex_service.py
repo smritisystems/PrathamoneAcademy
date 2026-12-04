@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-06
-#  * @updated     2026-11-26
+#  * @updated     2026-12-04
 #  *
 #  * @description Comprehensive domain service for CodeX configurable feature activation, digit-to-symbol encoding, and scope precedence resolution.
 #  */
@@ -120,6 +120,107 @@ def encode_numeric_value(
     return result
 
 
+def encode_phone_value(
+    raw_phone: Optional[str],
+    digit_map: Dict[str, str],
+    prefix: str = "CX-",
+    suffix: str = "",
+) -> str:
+    """
+    Encode a phone string into a bijective CodeX symbol token (e.g., '+91 9876543210' -> 'CX-...').
+    Preserves all digits in order (using trailing 10 digits when prefixed with Indian '91') so
+    decode_coded_digits reverses back accurately without precision loss.
+    """
+    if not raw_phone:
+        return ""
+    digits = "".join(ch for ch in str(raw_phone) if ch.isdigit())
+    if not digits:
+        return ""
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    encoded_digits = "".join(digit_map.get(d, d) for d in digits)
+    return f"{prefix}{encoded_digits}{suffix}"
+
+
+def format_decoded_phone(digits_str: str) -> str:
+    """Format decoded phone digits cleanly without currency prefixes."""
+    clean = "".join(ch for ch in (digits_str or "") if ch.isdigit())
+    if not clean:
+        return ""
+    if len(clean) == 10:
+        return f"+91 {clean}"
+    if len(clean) == 12 and clean.startswith("91"):
+        return f"+91 {clean[2:]}"
+    return clean
+
+
+def decode_coded_digits(
+    coded_str: str,
+    digit_map: Dict[str, str],
+    prefix: str = "CX-",
+    suffix: str = "",
+    decimal_symbol: str = ".",
+    negative_symbol: str = "-",
+) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Reverses an encoded CodeX symbol string back to its exact reconstructed digit/decimal string.
+    Preserves leading zeros (essential for phone numbers and identifiers).
+    """
+    if not coded_str or not isinstance(coded_str, str):
+        return None, "Invalid or empty code string."
+
+    s = coded_str.strip()
+
+    is_negative = False
+    if negative_symbol and s.startswith(negative_symbol):
+        is_negative = True
+        s = s[len(negative_symbol):]
+
+    if prefix and s.startswith(prefix):
+        s = s[len(prefix):]
+    if suffix and s.endswith(suffix):
+        s = s[:-len(suffix)]
+
+    inverted_map = {str(sym).strip().upper(): digit for digit, sym in digit_map.items()}
+    parts = s.split(decimal_symbol) if decimal_symbol else [s]
+    int_str = parts[0]
+    dec_str = parts[1] if len(parts) > 1 else None
+
+    def _decode_segment(seg: str, label: str) -> Tuple[Optional[str], Optional[str]]:
+        chars: List[str] = []
+        idx = 0
+        seg_upper = seg.upper()
+        while idx < len(seg_upper):
+            if idx + 2 <= len(seg_upper) and seg_upper[idx:idx + 2] in inverted_map:
+                chars.append(inverted_map[seg_upper[idx:idx + 2]])
+                idx += 2
+            elif seg_upper[idx:idx + 1] in inverted_map:
+                chars.append(inverted_map[seg_upper[idx:idx + 1]])
+                idx += 1
+            else:
+                return None, f"Unrecognized {label}symbol '{seg_upper[idx]}' in code."
+        return "".join(chars), None
+
+    decoded_int, err_int = _decode_segment(int_str, "")
+    if err_int is not None:
+        return None, err_int
+    decoded_int = decoded_int or "0"
+
+    if dec_str is not None:
+        decoded_dec, err_dec = _decode_segment(dec_str, "decimal ")
+        if err_dec is not None:
+            return None, err_dec
+        reconstructed = f"{decoded_int}.{decoded_dec}"
+    else:
+        reconstructed = decoded_int
+
+    if is_negative:
+        reconstructed = f"-{reconstructed}"
+    return reconstructed, None
+
+
 def decode_coded_value(
     coded_str: str,
     digit_map: Dict[str, str],
@@ -132,75 +233,19 @@ def decode_coded_value(
     Reverses an encoded alphabet code back to its original numeric representation.
     Example: 'CX-AZPQ' -> 1250.0
     """
-    if not coded_str or not isinstance(coded_str, str):
-        return None, "Invalid or empty code string."
-
-    s = coded_str.strip()
-
-    is_negative = False
-    if s.startswith(negative_symbol):
-        is_negative = True
-        s = s[len(negative_symbol):]
-
-    if prefix and s.startswith(prefix):
-        s = s[len(prefix):]
-    if suffix and s.endswith(suffix):
-        s = s[:-len(suffix)]
-
-    # Invert mapping: Symbol -> Digit
-    inverted_map = {str(sym).strip().upper(): digit for digit, sym in digit_map.items()}
-
-    parts = s.split(decimal_symbol)
-    int_str = parts[0]
-    dec_str = parts[1] if len(parts) > 1 else None
-
-    # Decode integer part
-    decoded_int_chars = []
-    i = 0
-    int_upper = int_str.upper()
-    while i < len(int_upper):
-        # Try 2-char symbol first
-        matched = False
-        if i + 2 <= len(int_upper) and int_upper[i:i+2] in inverted_map:
-            decoded_int_chars.append(inverted_map[int_upper[i:i+2]])
-            i += 2
-            matched = True
-        elif int_upper[i:i+1] in inverted_map:
-            decoded_int_chars.append(inverted_map[int_upper[i:i+1]])
-            i += 1
-            matched = True
-        
-        if not matched:
-            return None, f"Unrecognized symbol '{int_upper[i]}' in code."
-
-    decoded_int = "".join(decoded_int_chars) or "0"
-
-    # Decode decimal part if present
-    if dec_str is not None:
-        decoded_dec_chars = []
-        j = 0
-        dec_upper = dec_str.upper()
-        while j < len(dec_upper):
-            matched = False
-            if j + 2 <= len(dec_upper) and dec_upper[j:j+2] in inverted_map:
-                decoded_dec_chars.append(inverted_map[dec_upper[j:j+2]])
-                j += 2
-                matched = True
-            elif dec_upper[j:j+1] in inverted_map:
-                decoded_dec_chars.append(inverted_map[dec_upper[j:j+1]])
-                j += 1
-                matched = True
-            if not matched:
-                return None, f"Unrecognized decimal symbol '{dec_upper[j]}' in code."
-        decoded_numeric_str = f"{decoded_int}.{''.join(decoded_dec_chars)}"
-    else:
-        decoded_numeric_str = decoded_int
+    decoded_numeric_str, err = decode_coded_digits(
+        coded_str=coded_str,
+        digit_map=digit_map,
+        prefix=prefix,
+        suffix=suffix,
+        decimal_symbol=decimal_symbol,
+        negative_symbol=negative_symbol,
+    )
+    if err or decoded_numeric_str is None:
+        return None, err
 
     try:
-        final_val = float(decoded_numeric_str)
-        if is_negative:
-            final_val = -final_val
-        return final_val, None
+        return float(decoded_numeric_str), None
     except ValueError:
         return None, f"Failed to parse numeric value from reconstructed string '{decoded_numeric_str}'."
 
@@ -457,6 +502,103 @@ class CodeXService:
                         m_fields.append(field)
             rec["_masked_fields"] = m_fields
         return records
+
+    @staticmethod
+    def _apply_phone_fields(
+        record: Dict[str, Any],
+        *,
+        phone_fields: List[str],
+        mode: str,
+        digit_map: Optional[Dict[str, str]],
+        prefix: str,
+        suffix: str,
+        codex_meta: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Apply single-record CodeX phone privacy masking in place without touching non-phone fields."""
+        hide_raw = mode in ("coded_only", "hidden")
+        emit_code = mode in ("coded_only", "both") and bool(digit_map)
+        masked_list: List[str] = []
+
+        for field in phone_fields:
+            raw_val = record.get(field)
+            if raw_val:
+                if emit_code and digit_map is not None:
+                    record[f"{field}_coded"] = encode_phone_value(
+                        str(raw_val),
+                        digit_map=digit_map,
+                        prefix=prefix,
+                        suffix=suffix,
+                    )
+                else:
+                    record[f"{field}_coded"] = None
+                if hide_raw:
+                    record[field] = None
+                    masked_list.append(field)
+            else:
+                record.setdefault(f"{field}_coded", None)
+
+        record["phone_masked"] = bool(hide_raw and masked_list)
+        record["_codex_phone"] = {**codex_meta, "is_masked": hide_raw, "masked_fields": masked_list}
+        return record
+
+    @classmethod
+    async def mask_phone_records(
+        cls,
+        db: AsyncSession,
+        institution_id: int,
+        user: Optional[User],
+        records: List[Dict[str, Any]],
+        phone_fields: List[str],
+        module: str = "crm",
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        """
+        Batch-applies CodeX phone privacy masking (CX- bijective cipher or hidden mode) to CRM records.
+        Returns (masked_records, codex_meta) so callers can propagate scope status cleanly.
+        """
+        scope_res = await cls.resolve_scope(db, institution_id, user, module=module)
+        is_active = bool(scope_res.get("is_enabled", False))
+        mode = scope_res.get("visibility_mode", "actual_only")
+        can_decode = bool(scope_res.get("can_decode", False))
+
+        if not is_active or mode in ("actual_only", "disabled"):
+            codex_meta = {
+                "is_enabled": is_active,
+                "visibility_mode": mode if is_active else "disabled",
+                "can_decode": can_decode if is_active else False,
+                "is_masked": False,
+            }
+            for rec in records:
+                rec["phone_masked"] = False
+                for field in phone_fields:
+                    rec.setdefault(f"{field}_coded", None)
+                rec["_codex_phone"] = codex_meta
+            return records, codex_meta
+
+        profile = await cls.get_default_profile(db, institution_id)
+        digit_map = json.loads(profile.digit_map) if profile else DEFAULT_DIGIT_MAP
+        prefix = (profile.prefix if profile else None) or "CX-"
+        suffix = (profile.suffix if profile else None) or ""
+        is_hide_raw = mode in ("coded_only", "hidden")
+
+        codex_meta = {
+            "is_enabled": True,
+            "visibility_mode": mode,
+            "can_decode": can_decode,
+            "is_masked": is_hide_raw,
+            "profile_code": profile.profile_code if profile else "DEFAULT",
+            "version": profile.version if profile else 1,
+        }
+        for rec in records:
+            cls._apply_phone_fields(
+                rec,
+                phone_fields=phone_fields,
+                mode=mode,
+                digit_map=digit_map,
+                prefix=prefix,
+                suffix=suffix,
+                codex_meta=codex_meta,
+            )
+        return records, codex_meta
 
     @staticmethod
     async def get_config(db: AsyncSession, institution_id: int) -> CodexConfig:

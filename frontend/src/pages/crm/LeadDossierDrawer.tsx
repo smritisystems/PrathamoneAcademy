@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-08
- * @updated     2026-11-28
+ * @updated     2026-12-04
  *
  * @description Slide-over & inline docked Lead Dossier drawer rendering 360-degree enquiry profiles, interactive timelines, communication logs, demo lectures, and admission fast-track conversion.
  */
@@ -32,6 +32,7 @@ import type { LeadDossierResponse, LeadItem, Standard, AcademicYear } from '../.
 import { useAuthStore, hasPermission, isUserAdmin } from '../../store/authStore'
 import { useEditModeStore } from '../../store/editModeStore'
 import { LockedButton, LockedIconButton } from '../../components/common'
+import CodexPhoneDisplay, { CodexPhoneActions } from '../../components/codex/CodexPhoneDisplay'
 import { getStageBadge, getPriorityBadge } from './CrmModals'
 import { useUniversalPrint } from '../../components/printing'
 
@@ -212,22 +213,13 @@ export default function LeadDossierDrawer({
 
           {/* Quick Communication Actions */}
           <div className="grid grid-cols-2 gap-2">
-            <a
-              href={`tel:${leadDossier.phone}`}
-              className="flex items-center justify-center gap-2 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold border border-emerald-200 transition-colors"
-            >
-              <PhoneCall className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Call ({leadDossier.phone})</span>
-            </a>
-            <a
-              href={`https://wa.me/${leadDossier.phone?.replace(/[^\d]/g, '')}`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center justify-center gap-2 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>WhatsApp</span>
-            </a>
+            <CodexPhoneActions
+              variant="dossier"
+              phone={leadDossier.phone}
+              phoneCoded={leadDossier.phone_coded}
+              phoneMasked={leadDossier.phone_masked}
+              canDecode={Boolean(leadDossier._codex_phone?.can_decode)}
+            />
           </div>
 
           {/* Dossier Tabs */}
@@ -298,7 +290,15 @@ export default function LeadDossierDrawer({
                   <p className="font-semibold text-slate-800">
                     {leadDossier.guardian_name} ({leadDossier.guardian_relation || 'Parent'})
                   </p>
-                  <p className="text-slate-600">{leadDossier.guardian_phone || 'No phone recorded'}</p>
+                  <p className="text-slate-600">
+                    <CodexPhoneDisplay
+                      phone={leadDossier.guardian_phone}
+                      phoneCoded={leadDossier.guardian_phone_coded}
+                      phoneMasked={leadDossier.phone_masked}
+                      canDecode={Boolean(leadDossier._codex_phone?.can_decode)}
+                      emptyLabel="No phone recorded"
+                    />
+                  </p>
                 </div>
               )}
 

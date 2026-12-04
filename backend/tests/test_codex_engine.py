@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-06
-#  * @updated     2026-11-23
+#  * @updated     2026-12-04
 #  *
 #  * @description Unit test suite validating CodeX bijective digit mapping, encoding, decoding, security PIN, and disabled default policy.
 #  */
@@ -22,7 +22,10 @@ from app.services.codex_service import (
     DEFAULT_DIGIT_MAP,
     validate_digit_map,
     encode_numeric_value,
+    encode_phone_value,
+    decode_coded_digits,
     decode_coded_value,
+    format_decoded_phone,
     CodeXService,
 )
 
@@ -113,3 +116,25 @@ def test_pin_hashing_and_verification():
     assert CodeXService.verify_pin("4826", pin_hash) is True
     assert CodeXService.verify_pin("0000", pin_hash) is False
     assert CodeXService.verify_pin("wrong", pin_hash) is False
+
+
+def test_phone_encoding_and_leading_zero_preservation():
+    """Verify phone numbers encode bijectively and decode preserving exact leading zeros and phone formatting."""
+    digit_map = DEFAULT_DIGIT_MAP
+    coded_in = encode_phone_value("+91 9876543210", digit_map, prefix="CX-")
+    assert coded_in == "CX-RTBXPKMZAQ"
+    digits, err = decode_coded_digits(coded_in, digit_map, prefix="CX-")
+    assert err is None
+    assert digits == "9876543210"
+    assert format_decoded_phone(digits) == "+91 9876543210"
+
+    # Leading zero preservation after optional '0' STD strip
+    coded_lead0 = encode_phone_value("02240012345", digit_map, prefix="CX-")
+    assert coded_lead0 == "CX-ZZKQQAZMKP"
+    digits0, err0 = decode_coded_digits(coded_lead0, digit_map, prefix="CX-")
+    assert err0 is None
+    assert digits0 == "2240012345"
+
+    coded_intl = encode_phone_value("004412345678", digit_map, prefix="CX-")
+    digits_intl, _ = decode_coded_digits(coded_intl, digit_map, prefix="CX-")
+    assert digits_intl == "004412345678"

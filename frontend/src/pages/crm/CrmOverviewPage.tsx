@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-08
- * @updated     2026-11-22
+ * @updated     2026-12-04
  *
  * @description Dedicated CRM Overview workspace featuring top KPI metrics, live enquiry funnel, overdue follow-up queues, source distribution, and counsellor leaderboard.
  */
@@ -37,6 +37,7 @@ import CrmHeader from './CrmHeader'
 import { NewLeadModal, FollowUpModal, DemoClassModal, ConvertToAdmissionModal, getStageBadge, getPriorityBadge } from './CrmModals'
 import LeadDossierDrawer from './LeadDossierDrawer'
 import { AdmissionsFunnelChart } from '../../components/common'
+import CodexPhoneDisplay, { CodexPhoneActions } from '../../components/codex/CodexPhoneDisplay'
 
 export default function CrmOverviewPage() {
   const navigate = useNavigate()
@@ -223,22 +224,14 @@ export default function CrmOverviewPage() {
                   <p className="text-[11px] text-slate-500 truncate mt-0.5">{item.remarks || 'Follow-up pending'}</p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
-                  <a
-                    href={`tel:${item.lead_phone}`}
-                    className="p-1.5 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-100"
-                    title="Call prospect"
-                  >
-                    <Phone className="w-3.5 h-3.5" />
-                  </a>
-                  <a
-                    href={`https://wa.me/${item.lead_phone?.replace(/[^\d]/g, '')}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
-                    title="WhatsApp"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                  </a>
+                  <CodexPhoneActions
+                    phone={item.lead_phone}
+                    phoneCoded={item.lead_phone_coded}
+                    phoneMasked={item.phone_masked}
+                    canDecode={Boolean(item._codex_phone?.can_decode ?? overdueQueue?._codex_phone?.can_decode)}
+                    callClassName="p-1.5 rounded-lg bg-white border border-rose-200 text-rose-700 hover:bg-rose-100"
+                    waClassName="p-1.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                  />
                 </div>
               </div>
             ))}
@@ -303,7 +296,13 @@ export default function CrmOverviewPage() {
                     <td className="py-2.5 font-mono font-bold text-slate-900">{item.lead_number}</td>
                     <td className="py-2.5">
                       <div className="font-bold text-slate-800">{item.full_name}</div>
-                      <div className="text-[11px] text-slate-400">{item.phone}</div>
+                      <CodexPhoneDisplay
+                        phone={item.phone}
+                        phoneCoded={item.phone_coded}
+                        phoneMasked={item.phone_masked}
+                        canDecode={Boolean(item._codex_phone?.can_decode ?? (recentLeads as any)?._codex_phone?.can_decode)}
+                        className="text-[11px] text-slate-400"
+                      />
                     </td>
                     <td className="py-2.5 text-slate-600">{item.class_display || 'N/A'}</td>
                     <td className="py-2.5 text-slate-600">{item.source}</td>

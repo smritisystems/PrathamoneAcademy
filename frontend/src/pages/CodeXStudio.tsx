@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-06
- * @updated     2026-11-28
+ * @updated     2026-12-04
  *
  * @description Comprehensive administrative CodeX Configuration Studio featuring 11 specialized sections, 0-9 bijective mapping, and interactive testing.
  */
@@ -92,6 +92,7 @@ export default function CodeXStudio() {
   const [scopeType, setScopeType] = useState<'business' | 'department' | 'role' | 'user'>('role')
   const [scopeTarget, setScopeTarget] = useState('teacher')
   const [scopeVisibility, setScopeVisibility] = useState<'actual_only' | 'coded_only' | 'both' | 'hidden' | 'disabled'>('coded_only')
+  const [scopeAllowedModules, setScopeAllowedModules] = useState<string[]>(['all'])
   const [scopeCanDecode, setScopeCanDecode] = useState(false)
 
   // Security PIN State
@@ -385,6 +386,7 @@ export default function CodeXStudio() {
         scope_type: scopeType,
         scope_target: scopeTarget,
         visibility_mode: scopeVisibility,
+        allowed_modules: scopeAllowedModules.length ? scopeAllowedModules : ['all'],
         can_decode: scopeCanDecode,
       })
       setShowScopeModal(false)
@@ -1416,6 +1418,45 @@ export default function CodeXStudio() {
                   <option value="hidden">Hidden Completely</option>
                   <option value="disabled">Disabled for Scope</option>
                 </select>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1.5">Allowed Modules</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'all', label: 'All Modules' },
+                    { id: 'crm', label: 'CRM & Lead Phones' },
+                    { id: 'dashboard', label: 'Dashboard KPIs' },
+                    { id: 'fees', label: 'Fees & Receipts' },
+                    { id: 'teacher_payroll', label: 'Teacher Payroll' },
+                    { id: 'students', label: 'Students' },
+                  ].map((m) => {
+                    const active = scopeAllowedModules.includes(m.id)
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          if (m.id === 'all') {
+                            setScopeAllowedModules(['all'])
+                          } else {
+                            const next = active
+                              ? scopeAllowedModules.filter((x) => x !== m.id)
+                              : [...scopeAllowedModules.filter((x) => x !== 'all'), m.id]
+                            setScopeAllowedModules(next.length ? next : ['all'])
+                          }
+                        }}
+                        className={`px-2 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                          active
+                            ? 'bg-primary-600 text-white border-primary-600'
+                            : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
               <div className="flex items-center gap-2 pt-1">

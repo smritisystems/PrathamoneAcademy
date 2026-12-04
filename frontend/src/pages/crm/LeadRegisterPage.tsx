@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-08
- * @updated     2026-11-28
+ * @updated     2026-12-04
  *
  * @description Master Lead & Enquiry Register workspace featuring multi-tier filters, search, quick presets, batch re-assignment, Excel export, and slide-over dossier inspection.
  */
@@ -35,6 +35,7 @@ import type { LeadItem, LeadDossierResponse, Standard, Board, User, AcademicYear
 import { useAuthStore, hasPermission, isUserAdmin } from '../../store/authStore'
 import { useEditModeStore } from '../../store/editModeStore'
 import { DeleteConfirmationModal, LockedButton, LockedIconButton } from '../../components/common'
+import CodexPhoneDisplay, { CodexPhoneActions } from '../../components/codex/CodexPhoneDisplay'
 import CrmHeader from './CrmHeader'
 import { NewLeadModal, FollowUpModal, DemoClassModal, ConvertToAdmissionModal, getStageBadge, getPriorityBadge } from './CrmModals'
 import LeadDossierDrawer from './LeadDossierDrawer'
@@ -155,7 +156,7 @@ export default function LeadRegisterPage() {
     const rows = leadsData.items.map((l) => [
       l.lead_number,
       l.full_name,
-      l.phone || '',
+      l.phone_masked ? (l.phone_coded || 'CX-PROTECTED') : (l.phone || ''),
       l.email || '',
       l.class_display || '',
       l.source,
@@ -388,7 +389,13 @@ export default function LeadRegisterPage() {
                       <td className="px-4 py-3 font-mono font-bold text-slate-900">{item.lead_number}</td>
                       <td className="px-4 py-3">
                         <div className="font-bold text-slate-900">{item.full_name}</div>
-                        <span className="text-[11px] text-slate-400">{item.phone}</span>
+                        <CodexPhoneDisplay
+                          phone={item.phone}
+                          phoneCoded={item.phone_coded}
+                          phoneMasked={item.phone_masked}
+                          canDecode={Boolean(item._codex_phone?.can_decode ?? (leadsData as any)?._codex_phone?.can_decode)}
+                          className="text-[11px] text-slate-400"
+                        />
                       </td>
                       <td className="px-4 py-3 text-slate-700">
                         <div>{item.class_display || 'N/A'}</div>
@@ -407,22 +414,12 @@ export default function LeadRegisterPage() {
                       </td>
                       <td className="px-4 py-3">{getStageBadge(item.stage)}</td>
                       <td className="px-4 py-3 text-right space-x-1" onClick={(e) => e.stopPropagation()}>
-                        <a
-                          href={`tel:${item.phone}`}
-                          className="inline-block p-1 rounded-md text-slate-400 hover:text-primary-600 hover:bg-slate-100"
-                          title="Call Prospect"
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                        </a>
-                        <a
-                          href={`https://wa.me/${item.phone?.replace(/[^\d]/g, '')}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-block p-1 rounded-md text-slate-400 hover:text-emerald-600 hover:bg-slate-100"
-                          title="WhatsApp"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                        </a>
+                        <CodexPhoneActions
+                          phone={item.phone}
+                          phoneCoded={item.phone_coded}
+                          phoneMasked={item.phone_masked}
+                          canDecode={Boolean(item._codex_phone?.can_decode ?? (leadsData as any)?._codex_phone?.can_decode)}
+                        />
                         <LockedIconButton
                           isEditMode={isEditMode}
                           onClick={() => setLeadToDelete(item)}

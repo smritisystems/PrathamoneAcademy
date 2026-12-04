@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-12-03
+ * @updated     2026-12-04
  *
  * @description Master TypeScript declarations and interfaces for models, API responses, filters, and state.
  */
@@ -4404,6 +4404,8 @@ export interface LeadItem {
   gender?: string | null
   date_of_birth?: string | null
   phone?: string | null
+  phone_coded?: string | null
+  phone_masked?: boolean
   email?: string | null
   school_name?: string | null
   address?: string | null
@@ -4421,6 +4423,7 @@ export interface LeadItem {
   guardian_name?: string | null
   guardian_relation?: string | null
   guardian_phone?: string | null
+  guardian_phone_coded?: string | null
   guardian_email?: string | null
   guardian_occupation?: string | null
   stage: string
@@ -4440,6 +4443,12 @@ export interface LeadItem {
   is_active?: boolean
   created_at?: string | null
   updated_at?: string | null
+  _codex_phone?: {
+    is_enabled: boolean
+    visibility_mode: string
+    can_decode: boolean
+    is_masked: boolean
+  }
 }
 
 export interface LeadFollowUpItem {
@@ -4498,6 +4507,12 @@ export interface LeadKanbanColumn {
 
 export interface LeadKanbanResponse {
   columns: Record<string, LeadKanbanColumn>
+  _codex_phone?: {
+    is_enabled: boolean
+    visibility_mode: string
+    can_decode: boolean
+    is_masked: boolean
+  }
 }
 
 export interface LeadMetricsSummary {
@@ -4521,6 +4536,8 @@ export interface FollowUpQueueItem {
   lead_number: string
   lead_name: string
   lead_phone?: string | null
+  lead_phone_coded?: string | null
+  phone_masked?: boolean
   lead_stage: string
   lead_priority: string
   follow_up_type: string
@@ -4535,6 +4552,12 @@ export interface FollowUpQueueItem {
   counsellor_name?: string | null
   is_overdue: boolean
   created_at?: string | null
+  _codex_phone?: {
+    is_enabled: boolean
+    visibility_mode: string
+    can_decode: boolean
+    is_masked: boolean
+  }
 }
 
 export interface FollowUpQueueResponse {
@@ -4548,6 +4571,12 @@ export interface FollowUpQueueResponse {
     upcoming_count: number
     completed_count: number
   }
+  _codex_phone?: {
+    is_enabled: boolean
+    visibility_mode: string
+    can_decode: boolean
+    is_masked: boolean
+  }
 }
 
 export interface DemoClassQueueItem {
@@ -4556,6 +4585,8 @@ export interface DemoClassQueueItem {
   lead_number: string
   lead_name: string
   lead_phone?: string | null
+  lead_phone_coded?: string | null
+  phone_masked?: boolean
   lead_stage: string
   standard_id?: number | null
   standard_name?: string | null
@@ -4568,6 +4599,12 @@ export interface DemoClassQueueItem {
   rating?: number | null
   feedback?: string | null
   created_at?: string | null
+  _codex_phone?: {
+    is_enabled: boolean
+    visibility_mode: string
+    can_decode: boolean
+    is_masked: boolean
+  }
 }
 
 export interface DemoClassQueueResponse {
@@ -4581,6 +4618,12 @@ export interface DemoClassQueueResponse {
     attended_count: number
     absent_count: number
     avg_rating: number
+  }
+  _codex_phone?: {
+    is_enabled: boolean
+    visibility_mode: string
+    can_decode: boolean
+    is_masked: boolean
   }
 }
 

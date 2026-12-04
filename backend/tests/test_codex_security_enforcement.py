@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-07
-#  * @updated     2026-11-25
+#  * @updated     2026-12-04
 #  *
 #  * @description Automated security and cross-module enforcement test suite verifying all 4 visibility modes, backend data masking, persistent PIN brute-force lockout, genuine zero vs masked distinction, and export leakage prevention.
 #  */
@@ -480,3 +480,127 @@ async def test_codex_cross_module_financial_endpoints():
             feature_hide_actual_amount=False,
         ))
         await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_codex_crm_lead_phone_masking_and_pin_decode():
+    """Verifies CodeX CRM phone privacy masking (CX- codes, wire sanitization, and value_type=phone decode)."""
+    token = create_access_token(data={"sub": "1", "role": "admin"})
+    headers = {"Authorization": f"Bearer {token}"}
+    transport = ASGITransport(app=app)
+
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(CodexConfig).where(CodexConfig.institution_id == 1).values(
+            is_master_enabled=False,
+            feature_hide_actual_amount=False,
+            feature_show_both=False,
+            feature_show_actual_amount=True,
+            feature_pin_protected_decoding=False,
+        ))
+        await db.commit()
+
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        create_res = await client.post(
+            "/api/v1/leads",
+            headers=headers,
+            json={
+                "first_name": "Rohan",
+                "last_name": "Kulkarni",
+                "phone": "9876543210",
+                "guardian_phone": "9820011223",
+                "source": "Website",
+                "priority": "hot",
+            },
+        )
+        assert create_res.status_code in (200, 201), create_res.text
+        created = create_res.json()
+        lead_id = created["id"]
+        assert created["phone"] == "9876543210"
+        assert created.get("phone_masked") is False
+
+        # Enable CodeX coded_only
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(CodexConfig).where(CodexConfig.institution_id == 1).values(
+                is_master_enabled=True,
+                feature_show_actual_amount=False,
+                feature_hide_actual_amount=True,
+                feature_show_both=False,
+                feature_pin_protected_decoding=True,
+                max_decoding_attempts=5,
+                decoder_expiry_seconds=300,
+                security_pin_hash=CodeXService.hash_pin("4826"),
+            ))
+            await db.execute(delete(CodexAuditLog).where(
+                CodexAuditLog.institution_id == 1,
+                CodexAuditLog.user_id == 1,
+            ))
+            await db.commit()
+
+        list_res = await client.get("/api/v1/leads", headers=headers)
+        assert list_res.status_code == 200
+        l_data = list_res.json()
+        assert l_data["_codex_phone"]["is_masked"] is True
+        target_row = next((r for r in l_data["items"] if r["id"] == lead_id), None)
+        assert target_row is not None
+        assert target_row["phone"] is None
+        assert target_row["guardian_phone"] is None
+        assert target_row["phone_masked"] is True
+        coded_phone = target_row["phone_coded"]
+        assert coded_phone and coded_phone.startswith("CX-")
+
+        kanban_res = await client.get("/api/v1/leads/kanban", headers=headers)
+        assert kanban_res.status_code == 200
+        k_row = next((r for r in kanban_res.json()["new"] if r["id"] == lead_id), None)
+        assert k_row is not None and k_row["phone"] is None and k_row["phone_coded"] == coded_phone
+
+        dossier_res = await client.get(f"/api/v1/leads/{lead_id}", headers=headers)
+        assert dossier_res.status_code == 200
+        d_json = dossier_res.json()
+        assert d_json["phone"] is None and d_json["phone_coded"] == coded_phone
+        assert d_json["lead"]["phone"] is None and d_json["lead"]["phone_masked"] is True
+
+        # Decode phone with wrong PIN fails; right PIN returns formatted phone string without ₹ symbol
+        bad_dec = await client.post(
+            "/api/v1/codex/decode",
+            headers=headers,
+            json={"code": coded_phone, "pin": "0000", "value_type": "phone"},
+        )
+        assert bad_dec.status_code == 401
+
+        good_dec = await client.post(
+            "/api/v1/codex/decode",
+            headers=headers,
+            json={"code": coded_phone, "pin": "4826", "value_type": "phone"},
+        )
+        assert good_dec.status_code == 200
+        dec_json = good_dec.json()
+        assert dec_json["decoded_digits"] == "9876543210"
+        assert dec_json["formatted_value"] == "+91 9876543210"
+        assert "₹" not in dec_json["formatted_value"]
+
+        # Switch to 'both' mode -> raw + coded present simultaneously
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(CodexConfig).where(CodexConfig.institution_id == 1).values(
+                feature_hide_actual_amount=False,
+                feature_show_both=True,
+            ))
+            await db.commit()
+
+        both_res = await client.get(f"/api/v1/leads/{lead_id}", headers=headers)
+        assert both_res.status_code == 200
+        b_json = both_res.json()
+        assert b_json["phone"] == "9876543210"
+        assert b_json["phone_coded"] == coded_phone
+        assert b_json["phone_masked"] is False
+
+    # Restore CodeX defaults
+    async with AsyncSessionLocal() as db:
+        await db.execute(update(CodexConfig).where(CodexConfig.institution_id == 1).values(
+            is_master_enabled=False,
+            feature_hide_actual_amount=False,
+            feature_show_both=False,
+            feature_show_actual_amount=True,
+            feature_pin_protected_decoding=False,
+        ))
+        await db.commit()
+

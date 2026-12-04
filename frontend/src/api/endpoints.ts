@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-03
- * @updated     2026-12-03
+ * @updated     2026-12-04
  *
  * @description Centralized API client functions mapping all backend endpoints for academic, fees, and students.
  */
@@ -2813,8 +2813,15 @@ export const codexApi = {
     apiClient.delete<{ message: string }>(`/codex/scopes/${scopeId}`),
   encode: (data: { value: any; profile_id?: number }) =>
     apiClient.post<{ raw_value: any; encoded_value: string; profile_id: number; version: number }>('/codex/encode', data),
-  decode: (data: { code: string; profile_id?: number; version?: number; pin?: string }) =>
-    apiClient.post<{ code: string; decoded_value: number; formatted_value: string; version_used: number }>('/codex/decode', data),
+  decode: (data: { code: string; profile_id?: number; version?: number; pin?: string; value_type?: 'numeric' | 'phone' }) =>
+    apiClient.post<{
+      code: string
+      decoded_value: number
+      decoded_digits?: string
+      formatted_value: string
+      value_type?: string
+      version_used: number
+    }>('/codex/decode', data),
   generateQr: (data: { encoded_payload: string; actual_value?: number; duration_seconds?: number; requires_pin?: boolean }) =>
     apiClient.post<{ token: string; encoded_payload: string; expires_at: string; qr_data: string }>('/codex/generate-qr', data),
   getAuditLogs: (params?: { limit?: number; action?: string; search?: string }) =>

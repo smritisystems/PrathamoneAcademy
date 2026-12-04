@@ -11,12 +11,12 @@
  *
  * @version     1.0.0
  * @created     2026-11-06
- * @updated     2026-11-16
+ * @updated     2026-12-04
  *
  * @description On-demand secure numeric decoder modal with PIN authorization and compliance audit logging.
  */
 
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   X, Lock, KeyRound, Unlock, ArrowRight, ShieldCheck, AlertCircle,
   CheckCircle2, RefreshCw, Copy, Check
@@ -27,9 +27,17 @@ interface QuickDecoderModalProps {
   isOpen: boolean
   onClose: () => void
   initialCode?: string
+  valueType?: 'numeric' | 'phone'
+  onDecoded?: (formattedValue: string, decodedDigits: string) => void
 }
 
-export default function QuickDecoderModal({ isOpen, onClose, initialCode = '' }: QuickDecoderModalProps) {
+export default function QuickDecoderModal({
+  isOpen,
+  onClose,
+  initialCode = '',
+  valueType = 'numeric',
+  onDecoded,
+}: QuickDecoderModalProps) {
   const [code, setCode] = useState(initialCode)
   const [pin, setPin] = useState('')
   const [loading, setLoading] = useState(false)
@@ -37,10 +45,19 @@ export default function QuickDecoderModal({ isOpen, onClose, initialCode = '' }:
   const [result, setResult] = useState<{
     code: string
     decoded_value: number
+    decoded_digits?: string
     formatted_value: string
     version_used: number
   } | null>(null)
   const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    if (isOpen) {
+      setCode(initialCode)
+      setError(null)
+      setResult(null)
+    }
+  }, [isOpen, initialCode])
 
   if (!isOpen) return null
 
@@ -59,8 +76,12 @@ export default function QuickDecoderModal({ isOpen, onClose, initialCode = '' }:
       const res = await codexApi.decode({
         code: code.trim(),
         pin: pin.trim() || undefined,
+        value_type: valueType,
       })
       setResult(res.data)
+      if (onDecoded) {
+        onDecoded(res.data.formatted_value, String(res.data.decoded_digits || res.data.decoded_value || ''))
+      }
     } catch (err: any) {
       setError(err?.response?.data?.detail || err?.message || 'Failed to decode value.')
     } finally {
@@ -85,7 +106,9 @@ export default function QuickDecoderModal({ isOpen, onClose, initialCode = '' }:
             </div>
             <div>
               <h3 className="font-semibold text-base tracking-tight">CodeX On-Demand Decoder</h3>
-              <p className="text-xs text-indigo-200/80">Authorized Numeric Reversal</p>
+              <p className="text-xs text-indigo-200/80">
+                {valueType === 'phone' ? 'Authorized Contact Unlock' : 'Authorized Numeric Reversal'}
+              </p>
             </div>
           </div>
           <button
@@ -150,7 +173,7 @@ export default function QuickDecoderModal({ isOpen, onClose, initialCode = '' }:
                 </span>
                 <button
                   type="button"
-                  onClick={() => handleCopy(String(result.decoded_value))}
+                  onClick={() => handleCopy(String(result.decoded_digits || result.decoded_value))}
                   className="px-2 py-1 bg-white border border-emerald-200 rounded-lg text-xs font-medium text-emerald-700 hover:bg-emerald-50 flex items-center gap-1 transition-all"
                 >
                   {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}

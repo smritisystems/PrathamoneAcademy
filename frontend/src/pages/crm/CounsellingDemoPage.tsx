@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-08
- * @updated     2026-11-22
+ * @updated     2026-12-04
  *
  * @description Dedicated Counselling & Demo Class Centre workspace managing trial lectures, faculty assignments, attendance rating capture, and direct admission conversion.
  */
@@ -30,6 +30,7 @@ import type { DemoClassQueueItem, LeadDossierResponse, Standard, User as UserTyp
 import { useAuthStore, hasPermission } from '../../store/authStore'
 import { useEditModeStore } from '../../store/editModeStore'
 import { LockedButton } from '../../components/common'
+import CodexPhoneDisplay from '../../components/codex/CodexPhoneDisplay'
 import Modal from '../../components/Modal'
 import CrmHeader from './CrmHeader'
 import { NewLeadModal, ConvertToAdmissionModal, getStageBadge } from './CrmModals'
@@ -285,7 +286,13 @@ export default function CounsellingDemoPage() {
                       <td className="px-4 py-3 font-mono font-bold text-slate-900">{item.lead_number}</td>
                       <td className="px-4 py-3">
                         <div className="font-bold text-slate-900">{item.lead_name}</div>
-                        <span className="text-[11px] text-slate-400">{item.lead_phone}</span>
+                        <CodexPhoneDisplay
+                          phone={item.lead_phone}
+                          phoneCoded={item.lead_phone_coded}
+                          phoneMasked={item.phone_masked}
+                          canDecode={Boolean(item._codex_phone?.can_decode ?? demoData?._codex_phone?.can_decode)}
+                          className="text-[11px] text-slate-400"
+                        />
                       </td>
                       <td className="px-4 py-3 text-slate-700">
                         <div className="font-semibold">{item.subject_name || 'General Demo'}</div>

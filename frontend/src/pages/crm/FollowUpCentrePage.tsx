@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-08
- * @updated     2026-11-22
+ * @updated     2026-12-04
  *
  * @description Dedicated Follow-up Calling Centre workspace featuring overdue call queues, today's agenda, communication channels, and fast outcome recording.
  */
@@ -30,6 +30,7 @@ import type { FollowUpQueueItem, LeadDossierResponse, User, Standard, AcademicYe
 import { useAuthStore } from '../../store/authStore'
 import { useEditModeStore } from '../../store/editModeStore'
 import { LockedButton } from '../../components/common'
+import CodexPhoneDisplay, { CodexPhoneActions } from '../../components/codex/CodexPhoneDisplay'
 import CrmHeader from './CrmHeader'
 import { NewLeadModal, FollowUpModal, DemoClassModal, ConvertToAdmissionModal, getStageBadge, getPriorityBadge } from './CrmModals'
 import LeadDossierDrawer from './LeadDossierDrawer'
@@ -268,7 +269,13 @@ export default function FollowUpCentrePage() {
                       <td className="px-4 py-3 font-mono font-bold text-slate-900">{item.lead_number}</td>
                       <td className="px-4 py-3">
                         <div className="font-bold text-slate-900">{item.lead_name}</div>
-                        <span className="text-[11px] text-slate-400">{item.lead_phone}</span>
+                        <CodexPhoneDisplay
+                          phone={item.lead_phone}
+                          phoneCoded={item.lead_phone_coded}
+                          phoneMasked={item.phone_masked}
+                          canDecode={Boolean(item._codex_phone?.can_decode ?? followUpsData?._codex_phone?.can_decode)}
+                          className="text-[11px] text-slate-400"
+                        />
                       </td>
                       <td className="px-4 py-3">
                         <span className="capitalize font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md text-[11px]">
@@ -294,22 +301,12 @@ export default function FollowUpCentrePage() {
                         {item.remarks || item.outcome || 'Pending follow-up'}
                       </td>
                       <td className="px-4 py-3 text-right space-x-1" onClick={(e) => e.stopPropagation()}>
-                        <a
-                          href={`tel:${item.lead_phone}`}
-                          className="inline-block p-1 rounded-md text-slate-400 hover:text-primary-600 hover:bg-slate-100"
-                          title="Call"
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                        </a>
-                        <a
-                          href={`https://wa.me/${item.lead_phone?.replace(/[^\d]/g, '')}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-block p-1 rounded-md text-slate-400 hover:text-emerald-600 hover:bg-slate-100"
-                          title="WhatsApp"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                        </a>
+                        <CodexPhoneActions
+                          phone={item.lead_phone}
+                          phoneCoded={item.lead_phone_coded}
+                          phoneMasked={item.phone_masked}
+                          canDecode={Boolean(item._codex_phone?.can_decode ?? followUpsData?._codex_phone?.can_decode)}
+                        />
                         <LockedButton
                           isEditMode={isEditMode}
                           onClick={() => handleOpenLogModal(item.lead_id)}
