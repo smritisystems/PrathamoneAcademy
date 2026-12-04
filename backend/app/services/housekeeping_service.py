@@ -170,7 +170,7 @@ def resolve_legacy_backups_dir() -> Path:
 
 
 def parse_pg_connection(database_url: Optional[str] = None) -> Dict[str, str]:
-    raw_url = (database_url or settings.DATABASE_URL).replace("+asyncpg", "").replace("+psycopg", "")
+    raw_url = (database_url or os.getenv("DATABASE_URL") or settings.DATABASE_URL).replace("+asyncpg", "").replace("+psycopg", "")
     parsed = urlparse(raw_url)
     return {
         "host": parsed.hostname or "localhost",
@@ -2247,7 +2247,7 @@ class HousekeepingService:
         alembic_upgraded = False
         if compat["requires_alembic_upgrade"] or payload_fmt == "custom_dump":
             try:
-                await cls._run_alembic_upgrade()
+                await cls._run_alembic_upgrade(os.getenv("DATABASE_URL") or None)
                 alembic_upgraded = True
             except Exception as exc_alb:
                 raise RuntimeError(f"Post-restore Alembic migration failed: {exc_alb}") from exc_alb

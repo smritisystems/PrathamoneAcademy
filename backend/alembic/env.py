@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-28
+#  * @updated     2026-12-04
 #  *
 #  * @description Alembic runtime environment script configuring database connections and migration execution context.
 #  */
@@ -37,8 +37,9 @@ target_metadata = Base.metadata
 
 
 def _resolve_target_url() -> str:
+    import os
     explicit_url = config.attributes.get("database_url") if hasattr(config, "attributes") else None
-    return explicit_url or app_settings.DATABASE_URL or config.get_main_option("sqlalchemy.url")
+    return explicit_url or os.getenv("DATABASE_URL") or app_settings.DATABASE_URL or config.get_main_option("sqlalchemy.url")
 
 
 def run_migrations_offline() -> None:

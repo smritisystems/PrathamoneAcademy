@@ -2520,12 +2520,24 @@ def run_cli_discover_backups(
     license_key: Optional[str] = None,
 ) -> tuple[int, dict]:
     """Read-only multi-drive & folder discovery for valid .edu v3 snapshots and prior data vaults."""
-    os.environ.setdefault("PRATHAM_APP_ROOT", str(app_root))
-    os.environ.setdefault("PRATHAM_DATA_ROOT", str(data_root))
-    os.environ.setdefault("HOUSEKEEPING_BACKUPS_DIR", str(data_root / "backups"))
-    os.environ.setdefault("HOUSEKEEPING_LEGACY_BACKUPS_DIR", str(data_root / "data" / "backups"))
+    os.environ["PRATHAM_APP_ROOT"] = str(app_root)
+    os.environ["PRATHAM_DATA_ROOT"] = str(data_root)
+    os.environ["HOUSEKEEPING_BACKUPS_DIR"] = str(data_root / "backups")
+    os.environ["HOUSEKEEPING_LEGACY_BACKUPS_DIR"] = str(data_root / "data" / "backups")
 
-    from app.services.housekeeping_service import HousekeepingService
+    from app.core.vault_secrets import unseal_secrets
+
+    env_path = data_root / ".env"
+    if not env_path.is_file() and (app_root / ".env").is_file():
+        env_path = app_root / ".env"
+    env_vars = _load_env_file(env_path)
+    if env_path.is_file():
+        os.environ["PRATHAM_ENV_FILE"] = str(env_path)
+        for k, v in env_vars.items():
+            os.environ.setdefault(k, v)
+    sealed_vault = unseal_secrets(data_root)
+    if sealed_vault.get("SECRET_KEY"):
+        os.environ["SECRET_KEY"] = sealed_vault["SECRET_KEY"]
 
     eff_lic = (license_key or "").strip() or None
     if not eff_lic:
@@ -2539,21 +2551,9 @@ def run_cli_discover_backups(
             except Exception:
                 pass
 
-    discovery = HousekeepingService.discover_existing_backups(
-        active_license_number=eff_lic,
-    )
-    dismissed = (data_root / ".first_run_restore_dismissed").is_file()
-    discovery["prompt_dismissed"] = dismissed
-    discovery["is_fresh_seed"] = None
-
+    started_pg_proc = None
+    db_check_ready = False
     if check_fresh_db:
-        env_path = data_root / ".env"
-        if not env_path.is_file() and (app_root / ".env").is_file():
-            env_path = app_root / ".env"
-        env_vars = _load_env_file(env_path)
-        for k, v in env_vars.items():
-            os.environ.setdefault(k, v)
-        started_pg_proc = None
         try:
             pg_port = int(env_vars.get("POSTGRES_PORT") or os.environ.get("POSTGRES_PORT") or "5432")
             data_dir = data_root / "data"
@@ -2579,7 +2579,22 @@ def run_cli_discover_backups(
                     )
                 os.environ["POSTGRES_PORT"] = str(pg_port)
                 os.environ["DATABASE_URL"] = _resolve_vault_or_env_db_url(data_root, pg_port, env_vars)
+                db_check_ready = True
+        except Exception as exc:
+            logging.getLogger("app").debug("Pre-discovery Data Vault setup skipped: %s", exc)
 
+    try:
+        from app.services.housekeeping_service import HousekeepingService
+
+        discovery = HousekeepingService.discover_existing_backups(
+            active_license_number=eff_lic,
+        )
+        dismissed = (data_root / ".first_run_restore_dismissed").is_file()
+        discovery["prompt_dismissed"] = dismissed
+        discovery["is_fresh_seed"] = None
+
+        if check_fresh_db:
+            if db_check_ready:
                 async def _check_fresh() -> bool:
                     from app.core.database import AsyncSessionLocal, engine
 
@@ -2592,14 +2607,21 @@ def run_cli_discover_backups(
                 discovery["is_fresh_seed"] = asyncio.run(_check_fresh())
             else:
                 discovery["is_fresh_seed"] = True
-        except Exception as exc:
-            logging.getLogger("app").debug("Fresh DB check skipped: %s", exc)
-            discovery["is_fresh_seed"] = None
-        finally:
-            if started_pg_proc is not None:
-                _stop_postgres_graceful(app_root, started_pg_proc, data_root)
-
-    return 0, discovery
+        return 0, discovery
+    except Exception as exc:
+        logging.getLogger("app").debug("Fresh DB check skipped: %s", exc)
+        return 0, {
+            "running_version": "unknown",
+            "count": 0,
+            "backups": [],
+            "prior_vault_count": 0,
+            "prior_vaults": [],
+            "prompt_dismissed": False,
+            "is_fresh_seed": None,
+        }
+    finally:
+        if started_pg_proc is not None:
+            _stop_postgres_graceful(app_root, started_pg_proc, data_root)
 
 
 def run_cli_restore_backup(
@@ -2623,6 +2645,8 @@ def run_cli_restore_backup(
     os.environ["HOUSEKEEPING_BACKUPS_DIR"] = str(data_root / "backups")
     os.environ["HOUSEKEEPING_LEGACY_BACKUPS_DIR"] = str(data_root / "data" / "backups")
 
+    from app.core.vault_secrets import unseal_secrets
+
     env_path = data_root / ".env"
     if not env_path.is_file() and (app_root / ".env").is_file():
         env_path = app_root / ".env"
@@ -2631,18 +2655,19 @@ def run_cli_restore_backup(
         os.environ["PRATHAM_ENV_FILE"] = str(env_path)
         for k, v in env_vars.items():
             os.environ.setdefault(k, v)
+    sealed_vault = unseal_secrets(data_root)
+    if sealed_vault.get("SECRET_KEY"):
+        os.environ["SECRET_KEY"] = sealed_vault["SECRET_KEY"]
 
     started_pg_proc = None
     try:
-        from app.services.edu_backup_crypto import (
-            EduBackupUnlockError,
-            EduBackupVersionConflictError,
-        )
-        from app.services.housekeeping_service import HousekeepingService
-
         pg_port = int(env_vars.get("POSTGRES_PORT") or os.environ.get("POSTGRES_PORT") or "5432")
         data_dir = data_root / "data"
-        if (_resolve_datastore_dir(app_root) / "bin" / "postgres.exe").is_file():
+        pg_bin_override = os.getenv("HOUSEKEEPING_PG_BIN_DIR", "").strip()
+        has_embedded_pg = (_resolve_datastore_dir(app_root) / "bin" / "postgres.exe").is_file() or bool(
+            pg_bin_override and (Path(pg_bin_override) / "postgres.exe").is_file()
+        )
+        if has_embedded_pg:
             own_pid = data_dir / "postmaster.pid"
             already_up = False
             if own_pid.is_file():
@@ -2663,7 +2688,26 @@ def run_cli_restore_backup(
                     run_bootstrap=False,
                 )
             os.environ["POSTGRES_PORT"] = str(pg_port)
-            os.environ["DATABASE_URL"] = _resolve_vault_or_env_db_url(data_root, pg_port, env_vars)
+            # Use superuser postgres credentials so DROP/CREATE DATABASE, pg_restore, and Alembic succeed cleanly
+            os.environ["DATABASE_URL"] = _resolve_vault_or_env_db_url(
+                data_root,
+                pg_port,
+                env_vars,
+                prefer_admin=True,
+            )
+        elif sealed_vault:
+            os.environ["DATABASE_URL"] = _resolve_vault_or_env_db_url(
+                data_root,
+                pg_port,
+                env_vars,
+                prefer_admin=True,
+            )
+
+        from app.services.edu_backup_crypto import (
+            EduBackupUnlockError,
+            EduBackupVersionConflictError,
+        )
+        from app.services.housekeeping_service import HousekeepingService
 
         eff_lic = (license_key or "").strip() or None
         if not eff_lic:
@@ -2710,6 +2754,11 @@ def run_cli_restore_backup(
                 await engine.dispose()
 
         restore_result = asyncio.run(_exec_restore())
+
+        # Re-apply restricted prathamone_app role ownership & privileges onto all restored tables/sequences
+        if has_embedded_pg and sealed_vault:
+            legacy_pw = env_vars.get("POSTGRES_PASSWORD") or sealed_vault.get("POSTGRES_PASSWORD") or "postgres"
+            asyncio.run(_apply_postgres_scram_and_roles(pg_port, legacy_pw, sealed_vault))
 
         # Stamp bootstrap marker and remove clean-install setup_config.json so restored data is never overwritten
         try:
