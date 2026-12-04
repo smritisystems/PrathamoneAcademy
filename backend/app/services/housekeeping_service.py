@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-11
-#  * @updated     2026-11-29
+#  * @updated     2026-12-04
 #  *
 #  * @description Domain service for database backup, SHA-256 verification, GFS retention pruning,
 #  */
@@ -1567,6 +1567,15 @@ class HousekeepingService:
 
         identity = await cls.resolve_installation_identity(db, institution_id)
         alembic_head = _resolve_alembic_head_for_backup()
+        inst_name: Optional[str] = None
+        try:
+            from app.models.institution import Institution
+
+            inst_row = await db.get(Institution, institution_id)
+            if inst_row and getattr(inst_row, "name", None):
+                inst_name = str(inst_row.name).strip()
+        except Exception:
+            inst_name = None
         encrypted_bytes = encrypt_edu_v3(
             dump_bytes,
             app_version=settings.VERSION,
@@ -1576,6 +1585,7 @@ class HousekeepingService:
             registered_email=identity.get("registered_email"),
             tenant_recovery_secret=identity.get("tenant_recovery_secret"),
             database=pg["dbname"],
+            institute_name=inst_name,
             label=safe_label,
             created_by=user.username,
             notes=notes,
@@ -1840,13 +1850,24 @@ class HousekeepingService:
                 )
             eff_lic = license_number if license_number is not None else (identity or {}).get("license_number")
             eff_tenant = (identity or {}).get("tenant_uuid")
-            dump_bytes, manifest = decrypt_edu_v3(
-                raw_bytes,
-                license_number=eff_lic,
-                tenant_uuid=eff_tenant,
-                registered_email=registered_email,
-                tenant_recovery_secret=tenant_recovery_secret,
-            )
+            try:
+                dump_bytes, manifest = decrypt_edu_v3(
+                    raw_bytes,
+                    license_number=eff_lic,
+                    tenant_uuid=eff_tenant,
+                    registered_email=registered_email,
+                    tenant_recovery_secret=tenant_recovery_secret,
+                )
+            except EduBackupUnlockError:
+                slot_tenant = str(((manifest.get("key_slots") or {}).get("license") or {}).get("tenant_uuid") or "").strip()
+                if not registered_email and slot_tenant and slot_tenant != (eff_tenant or ""):
+                    dump_bytes, manifest = decrypt_edu_v3(
+                        raw_bytes,
+                        license_number=eff_lic,
+                        tenant_uuid=slot_tenant,
+                    )
+                else:
+                    raise
             return dump_bytes, manifest, "custom_dump", compat
 
         # Legacy v1/v2 read-only compatibility restricted to Admin/SysAdmin roles, strictly in RAM
@@ -2168,12 +2189,13 @@ class HousekeepingService:
         registered_email: Optional[str] = None,
         tenant_recovery_secret: Optional[str] = None,
         institution_id: Optional[int] = None,
+        skip_safety_snapshot_if_empty: bool = False,
     ) -> Dict[str, Any]:
         """
         Restore an uploaded or stored .edu archive strictly in RAM:
         1. Verify HMAC-SHA256 & Same-or-Higher semantic version gate BEFORE touching active DB.
         2. Unlock DEK (Slot 1 auto/license or Slot 2 verified email OTP) and decrypt dump bytes in RAM.
-        3. Validate confirmation phrase & reason, take automatic .edu v3 safety snapshot.
+        3. Validate confirmation phrase & reason, take automatic .edu v3 safety snapshot (when records exist or required).
         4. Drop/recreate DB, pipe decrypted bytes into pg_restore via stdin=subprocess.PIPE.
         5. Run alembic upgrade head when target_version > backup_version (or schema needs upgrade).
         """
@@ -2194,15 +2216,22 @@ class HousekeepingService:
         if len((reason or "").strip()) < 10:
             raise ValueError("Mandatory audit reason (>= 10 characters) is required for live restore.")
 
-        # 1. Mandatory automatic Pre-Restore .edu v3 Safety Snapshot
-        safety_snapshot = await cls.create_backup(
-            db,
-            user=user,
-            label="pre_restore",
-            backup_format="edu",
-            notes=f"Auto safety snapshot before restoring {source_label}: {reason.strip()}",
-            institution_id=inst_id,
-        )
+        # 1. Mandatory automatic Pre-Restore .edu v3 Safety Snapshot (skip only for explicit empty clean-install vault)
+        take_safety_snapshot = True
+        if skip_safety_snapshot_if_empty:
+            take_safety_snapshot = await cls._database_has_user_records(db)
+
+        if take_safety_snapshot:
+            safety_snapshot = await cls.create_backup(
+                db,
+                user=user,
+                label="pre_restore",
+                backup_format="edu",
+                notes=f"Auto safety snapshot before restoring {source_label}: {reason.strip()}",
+                institution_id=inst_id,
+            )
+        else:
+            safety_snapshot = {"filename": None}
 
         pg = parse_pg_connection()
 
@@ -2284,6 +2313,347 @@ class HousekeepingService:
             "broken_invoices": len(rec["broken_invoices"]),
             "restored_at": datetime.now(timezone.utc).isoformat(),
         }
+
+    @classmethod
+    async def _database_has_user_records(cls, db: AsyncSession) -> bool:
+        """Return True if core operational tables exist and hold user-entered records beyond an empty initial seed."""
+        try:
+            tbl = (await db.execute(text("SELECT to_regclass('public.students')"))).scalar_one_or_none()
+            if not tbl:
+                return False
+            stu_count = (await db.execute(text("SELECT COUNT(*) FROM students"))).scalar() or 0
+            if int(stu_count) > 0:
+                return True
+            for check_tbl in ("fee_payments", "enquiries", "staff_members"):
+                exists = (await db.execute(text(f"SELECT to_regclass('public.{check_tbl}')"))).scalar_one_or_none()
+                if exists:
+                    cnt = (await db.execute(text(f"SELECT COUNT(*) FROM {check_tbl}"))).scalar() or 0
+                    if int(cnt) > 0:
+                        return True
+        except Exception:
+            return False
+        return False
+
+    @classmethod
+    async def is_fresh_default_database(cls, db: AsyncSession) -> bool:
+        """Return True when database has empty operational records and no prior RESTORE history event."""
+        try:
+            if await cls._database_has_user_records(db):
+                return False
+            hist_tbl = (await db.execute(text("SELECT to_regclass('public.system_version_history')"))).scalar_one_or_none()
+            if hist_tbl:
+                restores = (
+                    await db.execute(
+                        text("SELECT COUNT(*) FROM system_version_history WHERE event_type = 'RESTORE' AND status = 'SUCCESS'")
+                    )
+                ).scalar() or 0
+                if int(restores) > 0:
+                    return False
+        except Exception:
+            return True
+        return True
+
+    @classmethod
+    def _enumerate_fixed_drives(cls) -> List[Path]:
+        """Enumerate fixed local drives (DRIVE_FIXED == 3) safely on Windows."""
+        if sys.platform != "win32":
+            return []
+        try:
+            import ctypes
+
+            get_drive_type = ctypes.windll.kernel32.GetDriveTypeW
+            drives: List[Path] = []
+            for code in range(ord("C"), ord("Z") + 1):
+                root = f"{chr(code)}:\\"
+                try:
+                    if os.path.isdir(root) and int(get_drive_type(root)) == 3:
+                        drives.append(Path(root))
+                except Exception:
+                    continue
+            return drives
+        except Exception:
+            return []
+
+    @classmethod
+    def _inspect_discovered_edu_file(
+        cls,
+        file_path: Path,
+        *,
+        running_version: str,
+        active_license_number: Optional[str] = None,
+        active_tenant_uuid: Optional[str] = None,
+    ) -> Optional[Tuple[float, Dict[str, Any]]]:
+        """Inspect a discovered .edu archive header safely without decrypting payload data."""
+        try:
+            stat = file_path.stat()
+            if stat.st_size < 64:
+                return None
+            raw_bytes = file_path.read_bytes()
+        except Exception:
+            return None
+
+        meta_sidecar: Dict[str, Any] = {}
+        try:
+            mp = Path(str(file_path) + ".meta.json")
+            if mp.is_file():
+                meta_sidecar = json.loads(mp.read_text(encoding="utf-8"))
+        except Exception:
+            meta_sidecar = {}
+
+        try:
+            info = inspect_edu_bytes(
+                raw_bytes,
+                running_version=running_version,
+                active_license_number=active_license_number,
+                active_tenant_uuid=active_tenant_uuid,
+            )
+        except EduBackupError:
+            return None
+
+        created_at = info.get("created_at") or meta_sidecar.get("created_at") or datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+        try:
+            dt = datetime.fromisoformat(str(created_at).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            sort_ts = dt.timestamp()
+        except Exception:
+            sort_ts = float(stat.st_mtime)
+
+        inst_name = (
+            info.get("institute_name")
+            or meta_sidecar.get("institute_name")
+            or info.get("database")
+            or "PrathamOne EduOS"
+        )
+        size_bytes = int(stat.st_size)
+        size_human = f"{size_bytes / (1024 * 1024):.2f} MB" if size_bytes >= 1024 * 1024 else f"{size_bytes / 1024:.1f} KB"
+
+        entry = {
+            "kind": "edu_v3" if info.get("is_v3") else "legacy_edu",
+            "file_path": str(file_path),
+            "filename": file_path.name,
+            "institute_name": str(inst_name),
+            "app_version": str(info.get("app_version") or "0.0.0"),
+            "schema_revision": str(info.get("alembic_head") or ""),
+            "created_at": str(created_at),
+            "file_size": size_bytes,
+            "file_size_human": size_human,
+            "label": str(info.get("label") or meta_sidecar.get("label") or "manual"),
+            "license_hint": info.get("license_hint"),
+            "email_hint": info.get("email_hint"),
+            "auto_unlock_available": bool(info.get("auto_unlock_available", False)),
+            "compatible": bool(info.get("can_restore", False)),
+            "version_status": str(info.get("version_status") or "unknown"),
+            "requires_alembic_upgrade": bool(info.get("requires_alembic_upgrade", False)),
+            "compatibility_message": str(info.get("message") or ""),
+            "hmac_verified": bool(info.get("hmac_verified", False)),
+        }
+        return sort_ts, entry
+
+    @classmethod
+    def discover_existing_backups(
+        cls,
+        *,
+        running_version: Optional[str] = None,
+        search_roots: Optional[List[Path]] = None,
+        fixed_drives: Optional[List[Path]] = None,
+        active_license_number: Optional[str] = None,
+        active_tenant_uuid: Optional[str] = None,
+        max_depth: int = 3,
+    ) -> Dict[str, Any]:
+        """
+        Read-only multi-drive and institute-folder discovery for valid encrypted .edu v3 snapshots
+        and prior PrathamOneEduOS PostgreSQL data vaults. Skips Windows and system directories.
+        Returns backups strictly sorted newest-first alongside prior_vaults.
+        """
+        eff_version = running_version or settings.VERSION
+        skip_dirs = {
+            "windows",
+            "program files",
+            "program files (x86)",
+            "programdata",
+            "$recycle.bin",
+            "$winreagent",
+            "system volume information",
+            "recovery",
+            "perflogs",
+            "msocache",
+            "inetpub",
+            "node_modules",
+            ".git",
+            "__pycache__",
+            "appdata",
+            "temp",
+            "tmp",
+        }
+
+        candidate_roots: List[Path] = []
+        if search_roots is not None:
+            candidate_roots.extend(Path(r) for r in search_roots)
+        else:
+            local_app = os.environ.get("LOCALAPPDATA", "").strip()
+            user_prof = os.environ.get("USERPROFILE", "").strip()
+            if local_app:
+                la_root = Path(local_app) / "PrathamOneEduOS"
+                candidate_roots.extend([la_root, la_root / "backups", la_root / "data" / "backups"])
+            if user_prof:
+                up = Path(user_prof)
+                candidate_roots.extend([
+                    up / "Documents" / "PrathamOneEduOS",
+                    up / "Documents" / "PrathamOne_Backups",
+                    up / "Desktop" / "PrathamOneEduOS",
+                    up / "Desktop" / "PrathamOne_Backups",
+                ])
+            candidate_roots.extend([resolve_backups_dir(), resolve_legacy_backups_dir()])
+
+        drives = [Path(d) for d in fixed_drives] if fixed_drives is not None else cls._enumerate_fixed_drives()
+        for drive in drives:
+            if not drive.exists():
+                continue
+            candidate_roots.append(drive / "PrathamOneEduOS")
+            candidate_roots.append(drive / "PrathamOne_Backups")
+            try:
+                for child in drive.iterdir():
+                    if not child.is_dir():
+                        continue
+                    cname = child.name.lower()
+                    if cname in skip_dirs or cname.startswith("$"):
+                        continue
+                    if cname.endswith("_backups") or "prathamone" in cname or "backups" in cname:
+                        candidate_roots.append(child)
+            except Exception:
+                continue
+
+        deduped_roots: List[Path] = []
+        seen_roots: set[str] = set()
+        for root in candidate_roots:
+            try:
+                norm = str(root.resolve()).lower()
+            except Exception:
+                norm = str(root).lower()
+            if norm not in seen_roots and root.exists() and root.is_dir():
+                seen_roots.add(norm)
+                deduped_roots.append(root)
+
+        discovered_edu: List[Tuple[float, Dict[str, Any]]] = []
+        seen_files: set[str] = set()
+        prior_vaults: List[Dict[str, Any]] = []
+        seen_vaults: set[str] = set()
+        active_data_norm = str((_resolve_runtime_data_root() / "data")).lower()
+
+        def _walk_limited(cur: Path, depth: int) -> None:
+            if depth > max_depth:
+                return
+            try:
+                entries = list(cur.iterdir())
+            except Exception:
+                return
+            if (cur / "PG_VERSION").is_file():
+                try:
+                    vpath = str(cur.resolve())
+                except Exception:
+                    vpath = str(cur)
+                if vpath.lower() not in seen_vaults:
+                    seen_vaults.add(vpath.lower())
+                    try:
+                        pg_ver = (cur / "PG_VERSION").read_text(encoding="utf-8", errors="ignore").strip()
+                        mtime = datetime.fromtimestamp((cur / "PG_VERSION").stat().st_mtime, tz=timezone.utc).isoformat()
+                    except Exception:
+                        pg_ver = ""
+                        mtime = ""
+                    prior_vaults.append({
+                        "file_path": vpath,
+                        "pg_version": pg_ver,
+                        "modified_at": mtime,
+                        "is_active": vpath.lower() == active_data_norm,
+                    })
+                # Keep checking backups/ inside data/ if present, do not descend into PostgreSQL internal data subdirectories
+                if (cur / "backups").is_dir() and depth + 1 <= max_depth:
+                    _walk_limited(cur / "backups", depth + 1)
+                return
+
+            for item in entries:
+                try:
+                    iname = item.name.lower()
+                    if item.is_dir():
+                        if iname in skip_dirs or iname.startswith("$"):
+                            continue
+                        _walk_limited(item, depth + 1)
+                    elif item.is_file() and iname.endswith(".edu"):
+                        try:
+                            fpath_key = str(item.resolve()).lower()
+                        except Exception:
+                            fpath_key = str(item).lower()
+                        if fpath_key in seen_files:
+                            continue
+                        seen_files.add(fpath_key)
+                        parsed = cls._inspect_discovered_edu_file(
+                            item.resolve(),
+                            running_version=eff_version,
+                            active_license_number=active_license_number,
+                            active_tenant_uuid=active_tenant_uuid,
+                        )
+                        if parsed is not None:
+                            discovered_edu.append(parsed)
+                except Exception:
+                    continue
+
+        for root in deduped_roots:
+            _walk_limited(root, 0)
+
+        discovered_edu.sort(key=lambda pair: (pair[0], pair[1]["file_size"]), reverse=True)
+        backups_sorted = [item for _, item in discovered_edu]
+        prior_vaults.sort(key=lambda v: v.get("modified_at") or "", reverse=True)
+
+        return {
+            "running_version": str(eff_version),
+            "count": len(backups_sorted),
+            "backups": backups_sorted,
+            "prior_vault_count": len(prior_vaults),
+            "prior_vaults": prior_vaults,
+            "scanned_roots": [str(r) for r in deduped_roots],
+        }
+
+    @classmethod
+    async def restore_edu_file_path(
+        cls,
+        db: AsyncSession,
+        file_path: Path | str,
+        user: User,
+        *,
+        approved: bool = False,
+        reason: str = "User-approved restoration of discovered .edu backup vault",
+        license_number: Optional[str] = None,
+        registered_email: Optional[str] = None,
+        tenant_recovery_secret: Optional[str] = None,
+        institution_id: Optional[int] = None,
+        skip_safety_snapshot_if_empty: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Safely restore a specific .edu v3 file path after explicit user approval:
+        - Never overwrites silently (approved=True required).
+        - Validates .edu v3 integrity and semantic version lock before modifying database.
+        - Runs restore_edu_bytes(), alembic upgrade head when needed, and logs RESTORE to system_version_history.
+        """
+        if not approved:
+            raise ValueError("Explicit user approval (approved=True) is required before restoring a backup.")
+        target = Path(file_path).resolve()
+        if not target.is_file():
+            raise ValueError(f"Approved backup file does not exist: {target}")
+        raw_bytes = target.read_bytes()
+        return await cls.restore_edu_bytes(
+            db=db,
+            raw_bytes=raw_bytes,
+            source_label=str(target),
+            user=user,
+            confirmation_phrase=RESTORE_CONFIRMATION_PHRASE,
+            reason=reason,
+            license_number=license_number,
+            registered_email=registered_email,
+            tenant_recovery_secret=tenant_recovery_secret,
+            institution_id=institution_id,
+            skip_safety_snapshot_if_empty=skip_safety_snapshot_if_empty,
+        )
 
     @classmethod
     async def run_vacuum_analyze(

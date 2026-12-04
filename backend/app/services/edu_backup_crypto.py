@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-28
-#  * @updated     2026-11-29
+#  * @updated     2026-12-04
 #  *
 #  * @description Proprietary .edu v3 Identity-Bound Encrypted Backup & Restore engine (AES-256-GCM, 3-slot key wrapping, HMAC-SHA256 manifest integrity, and zero temp-file RAM streaming).
 #  */
@@ -232,6 +232,7 @@ def encrypt_edu_v3(
     created_by: str = "system",
     notes: Optional[str] = None,
     build_number: Optional[str] = None,
+    institute_name: Optional[str] = None,
     escrow_public_key_bytes: Optional[bytes] = None,
 ) -> bytes:
     """
@@ -325,6 +326,7 @@ def encrypt_edu_v3(
         "alembic_head": alembic_head,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "database": database,
+        "institute_name": (institute_name or "").strip() or database,
         "label": label,
         "created_by": created_by,
         "notes": notes,
@@ -590,6 +592,7 @@ def inspect_edu_bytes(
             "alembic_head": manifest.get("alembic_head"),
             "created_at": manifest.get("created_at"),
             "database": manifest.get("database"),
+            "institute_name": manifest.get("institute_name") or manifest.get("database") or "PrathamOne EduOS",
             "label": manifest.get("label"),
             "license_hint": manifest.get("license_hint"),
             "email_hint": manifest.get("email_hint"),

@@ -19,6 +19,7 @@
 //  */
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -40,8 +41,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Smritisys & AITDL Networks")]
 [assembly: AssemblyProduct("PrathamOne EduOS")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 PrathamOne EduOS")]
-[assembly: AssemblyVersion("1.209.1.0")]
-[assembly: AssemblyFileVersion("1.209.1.0")]
+[assembly: AssemblyVersion("1.209.2.0")]
+[assembly: AssemblyFileVersion("1.209.2.0")]
 
 namespace PrathamOne
 {
@@ -396,6 +397,39 @@ namespace PrathamOne
         private Button btnRetryLaunch = null;
         private bool isRecoveryBusy = false;
 
+        // First-Run Existing Data Discovery & 1-Click Approval Restore Card
+        private sealed class DiscoveredBackupItem
+        {
+            public string FilePath = "";
+            public string Filename = "";
+            public string InstituteName = "";
+            public string AppVersion = "";
+            public string SchemaRevision = "";
+            public string CreatedAt = "";
+            public string FileSizeHuman = "";
+            public string CompatibilityMessage = "";
+            public bool Compatible = true;
+            public string DisplayLabel = "";
+
+            public override string ToString()
+            {
+                return DisplayLabel;
+            }
+        }
+
+        private Panel restorePromptPanel = null;
+        private ComboBox cmbDiscoveredBackups = null;
+        private Label lblRestorePreviewDetails = null;
+        private Label lblRestoreStatusMessage = null;
+        private TextBox txtRestoreLicenseKey = null;
+        private Button btnApproveRestore = null;
+        private Button btnStartFresh = null;
+        private List<DiscoveredBackupItem> discoveredBackupsList = new List<DiscoveredBackupItem>();
+        private bool firstRunRestoreCheckDone = false;
+        private bool firstRunRestoreCheckPending = false;
+        private bool restorePromptVisible = false;
+        private bool isRestoreInProgress = false;
+
         public MainWindow()
         {
             appDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -629,7 +663,7 @@ namespace PrathamOne
 
             // Footer Label
             lblSplashFooter = new Label();
-            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.209.1";
+            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.209.2";
             lblSplashFooter.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular);
             lblSplashFooter.ForeColor = Color.FromArgb(130, 150, 172);
             lblSplashFooter.BackColor = SplashCanvasColor;
@@ -782,8 +816,8 @@ namespace PrathamOne
                 isWebViewInitialized = true;
                 LogInfo("[WEBVIEW] Ready. isServiceReady=" + isServiceReady);
 
-                // If backend already signaled ready before WebView2 completed initialization, navigate immediately
-                if (isServiceReady)
+                // If backend already signaled ready before WebView2 completed initialization, navigate unless first-run restore prompt is active
+                if (isServiceReady && firstRunRestoreCheckDone && !firstRunRestoreCheckPending && !restorePromptVisible)
                 {
                     NavigateToApplication();
                 }
@@ -1316,8 +1350,20 @@ namespace PrathamOne
 
             isServiceReady = true;
             trayIcon.Text = "PrathamOne EduOS (Port " + appPort + ")";
-            lblSplashStatus.Text = "Services online. Loading workspace...";
+            lblSplashStatus.Text = "Services online. Checking existing backups...";
             LogInfo("[READY] Service is ready on " + appScheme + "://127.0.0.1:" + appPort + " (isWebViewInitialized=" + isWebViewInitialized + ")");
+
+            BeginFirstRunBackupCheckAndProceed();
+        }
+
+        private void ContinueToWorkspace()
+        {
+            if (this.InvokeRequired)
+            {
+                this.Invoke(new Action(ContinueToWorkspace));
+                return;
+            }
+            if (restorePromptVisible) return;
 
             if (isWebViewInitialized)
             {
@@ -1733,6 +1779,476 @@ namespace PrathamOne
             }
         }
 
+        private static bool ExtractJsonBool(string jsonText, string key)
+        {
+            if (string.IsNullOrEmpty(jsonText) || string.IsNullOrEmpty(key)) return false;
+            try
+            {
+                string pattern = "\"" + Regex.Escape(key) + "\"\\s*:\\s*(true|false)";
+                Match m = Regex.Match(jsonText, pattern, RegexOptions.IgnoreCase);
+                if (m.Success)
+                {
+                    return string.Equals(m.Groups[1].Value, "true", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static List<DiscoveredBackupItem> ParseDiscoveredBackups(string jsonText)
+        {
+            List<DiscoveredBackupItem> items = new List<DiscoveredBackupItem>();
+            if (string.IsNullOrEmpty(jsonText)) return items;
+
+            Match arrMatch = Regex.Match(jsonText, "\"backups\"\\s*:\\s*\\[");
+            if (!arrMatch.Success) return items;
+
+            int idx = arrMatch.Index + arrMatch.Length;
+            int len = jsonText.Length;
+            bool inString = false;
+            bool escaped = false;
+            int braceDepth = 0;
+            int objStart = -1;
+
+            for (; idx < len; idx++)
+            {
+                char ch = jsonText[idx];
+                if (inString)
+                {
+                    if (escaped)
+                    {
+                        escaped = false;
+                    }
+                    else if (ch == '\\')
+                    {
+                        escaped = true;
+                    }
+                    else if (ch == '"')
+                    {
+                        inString = false;
+                    }
+                    continue;
+                }
+
+                if (ch == '"')
+                {
+                    inString = true;
+                }
+                else if (ch == '{')
+                {
+                    if (braceDepth == 0) objStart = idx;
+                    braceDepth++;
+                }
+                else if (ch == '}')
+                {
+                    if (braceDepth > 0)
+                    {
+                        braceDepth--;
+                        if (braceDepth == 0 && objStart >= 0)
+                        {
+                            string objJson = jsonText.Substring(objStart, idx - objStart + 1);
+                            DiscoveredBackupItem item = new DiscoveredBackupItem();
+                            item.FilePath = ExtractJsonField(objJson, "file_path");
+                            item.Filename = ExtractJsonField(objJson, "filename");
+                            item.InstituteName = ExtractJsonField(objJson, "institute_name");
+                            item.AppVersion = ExtractJsonField(objJson, "app_version");
+                            item.SchemaRevision = ExtractJsonField(objJson, "schema_revision");
+                            item.CreatedAt = ExtractJsonField(objJson, "created_at");
+                            item.FileSizeHuman = ExtractJsonField(objJson, "file_size_human");
+                            item.CompatibilityMessage = ExtractJsonField(objJson, "compatibility_message");
+                            item.Compatible = ExtractJsonBool(objJson, "compatible");
+                            string instDisplay = !string.IsNullOrEmpty(item.InstituteName) ? item.InstituteName : "PrathamOne Institute";
+                            string sizePart = !string.IsNullOrEmpty(item.FileSizeHuman) ? item.FileSizeHuman : "";
+                            item.DisplayLabel = string.Format(
+                                "{0}  \u2014  {1}  (v{2}{3})",
+                                instDisplay,
+                                !string.IsNullOrEmpty(item.Filename) ? item.Filename : item.FilePath,
+                                !string.IsNullOrEmpty(item.AppVersion) ? item.AppVersion : "?",
+                                !string.IsNullOrEmpty(sizePart) ? ", " + sizePart : ""
+                            );
+                            if (!string.IsNullOrEmpty(item.FilePath))
+                            {
+                                items.Add(item);
+                            }
+                            objStart = -1;
+                        }
+                    }
+                }
+                else if (ch == ']' && braceDepth == 0)
+                {
+                    break;
+                }
+            }
+            return items;
+        }
+
+        private void BeginFirstRunBackupCheckAndProceed()
+        {
+            if (firstRunRestoreCheckDone || firstRunRestoreCheckPending)
+            {
+                ContinueToWorkspace();
+                return;
+            }
+
+            string dismissedFlag = Path.Combine(dataRoot, ".first_run_restore_dismissed");
+            if (File.Exists(dismissedFlag) || HasRecoveryArg())
+            {
+                firstRunRestoreCheckDone = true;
+                ContinueToWorkspace();
+                return;
+            }
+
+            string standaloneBackendExe = Path.Combine(appDir, @"backend\prathamone_backend.exe");
+            if (!File.Exists(standaloneBackendExe))
+            {
+                firstRunRestoreCheckDone = true;
+                ContinueToWorkspace();
+                return;
+            }
+
+            firstRunRestoreCheckPending = true;
+            Thread discoverThread = new Thread(() =>
+            {
+                List<DiscoveredBackupItem> found = new List<DiscoveredBackupItem>();
+                bool isFreshSeed = false;
+                try
+                {
+                    int exitCode;
+                    string outJson;
+                    RunBackendUtility("--discover-backups --check-fresh-db", out exitCode, out outJson);
+                    isFreshSeed = ExtractJsonBool(outJson, "is_fresh_seed");
+                    if (isFreshSeed)
+                    {
+                        found = ParseDiscoveredBackups(outJson);
+                    }
+                    LogInfo("[FIRST-RUN DISCOVERY] isFreshSeed=" + isFreshSeed + ", backupsFound=" + found.Count + ", exit=" + exitCode);
+                }
+                catch (Exception ex)
+                {
+                    LogInfo("[FIRST-RUN DISCOVERY ERROR] " + ex.Message);
+                }
+                finally
+                {
+                    firstRunRestoreCheckPending = false;
+                    firstRunRestoreCheckDone = true;
+                }
+
+                if (isFreshSeed && found.Count > 0)
+                {
+                    ShowRestorePromptPanel(found);
+                }
+                else
+                {
+                    ContinueToWorkspace();
+                }
+            });
+            discoverThread.IsBackground = true;
+            discoverThread.Start();
+        }
+
+        private void EnsureRestorePromptPanel()
+        {
+            if (restorePromptPanel != null) return;
+
+            restorePromptPanel = new Panel();
+            restorePromptPanel.Size = new Size(760, 490);
+            restorePromptPanel.BackColor = Color.FromArgb(20, 32, 46);
+            restorePromptPanel.BorderStyle = BorderStyle.FixedSingle;
+            restorePromptPanel.Visible = false;
+            restorePromptPanel.Location = new Point(
+                Math.Max(20, (this.ClientSize.Width - restorePromptPanel.Width) / 2),
+                Math.Max(20, (this.ClientSize.Height - restorePromptPanel.Height) / 2)
+            );
+            restorePromptPanel.Anchor = AnchorStyles.None;
+
+            Label lblHeader = new Label();
+            lblHeader.Text = "PrathamOne EduOS  \u00b7  Existing Data Found";
+            lblHeader.Font = new Font("Segoe UI", 14.5F, FontStyle.Bold);
+            lblHeader.ForeColor = Color.White;
+            lblHeader.Location = new Point(28, 24);
+            lblHeader.Size = new Size(700, 32);
+            restorePromptPanel.Controls.Add(lblHeader);
+
+            Label lblBadge = new Label();
+            lblBadge.Text = "ENCRYPTED .EDU V3 SNAPSHOTS DETECTED ON THIS PC";
+            lblBadge.Font = new Font("Consolas", 9.5F, FontStyle.Bold);
+            lblBadge.ForeColor = Color.FromArgb(110, 231, 183);
+            lblBadge.Location = new Point(28, 58);
+            lblBadge.Size = new Size(700, 22);
+            restorePromptPanel.Controls.Add(lblBadge);
+
+            Label lblIntro = new Label();
+            lblIntro.Text = "Your PrathamOne database is newly initialized. We found verified PrathamOne backups on your drives. Review the snapshot details below and choose whether to restore existing data now or start fresh:";
+            lblIntro.Font = new Font("Segoe UI", 9.75F, FontStyle.Regular);
+            lblIntro.ForeColor = Color.FromArgb(226, 232, 240);
+            lblIntro.Location = new Point(28, 84);
+            lblIntro.Size = new Size(700, 42);
+            restorePromptPanel.Controls.Add(lblIntro);
+
+            Label lblSelect = new Label();
+            lblSelect.Text = "Detected Backup Snapshot (sorted newest-first):";
+            lblSelect.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
+            lblSelect.ForeColor = Color.FromArgb(148, 163, 184);
+            lblSelect.Location = new Point(28, 134);
+            lblSelect.Size = new Size(700, 20);
+            restorePromptPanel.Controls.Add(lblSelect);
+
+            cmbDiscoveredBackups = new ComboBox();
+            cmbDiscoveredBackups.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbDiscoveredBackups.Font = new Font("Segoe UI", 9.5F, FontStyle.Regular);
+            cmbDiscoveredBackups.BackColor = Color.FromArgb(15, 23, 34);
+            cmbDiscoveredBackups.ForeColor = Color.White;
+            cmbDiscoveredBackups.Location = new Point(28, 158);
+            cmbDiscoveredBackups.Size = new Size(700, 28);
+            cmbDiscoveredBackups.SelectedIndexChanged += (s, e) => UpdateRestorePreviewDetails();
+            restorePromptPanel.Controls.Add(cmbDiscoveredBackups);
+
+            lblRestorePreviewDetails = new Label();
+            lblRestorePreviewDetails.Font = new Font("Consolas", 9F, FontStyle.Regular);
+            lblRestorePreviewDetails.BackColor = Color.FromArgb(15, 23, 34);
+            lblRestorePreviewDetails.ForeColor = Color.FromArgb(203, 213, 225);
+            lblRestorePreviewDetails.BorderStyle = BorderStyle.FixedSingle;
+            lblRestorePreviewDetails.Padding = new Padding(10);
+            lblRestorePreviewDetails.Location = new Point(28, 196);
+            lblRestorePreviewDetails.Size = new Size(700, 126);
+            restorePromptPanel.Controls.Add(lblRestorePreviewDetails);
+
+            Label lblLic = new Label();
+            lblLic.Text = "License Key / Recovery Secret (optional \u2014 leave blank if same machine/license):";
+            lblLic.Font = new Font("Segoe UI", 8.75F, FontStyle.Regular);
+            lblLic.ForeColor = Color.FromArgb(148, 163, 184);
+            lblLic.Location = new Point(28, 332);
+            lblLic.Size = new Size(700, 20);
+            restorePromptPanel.Controls.Add(lblLic);
+
+            txtRestoreLicenseKey = new TextBox();
+            txtRestoreLicenseKey.Font = new Font("Consolas", 9.5F, FontStyle.Regular);
+            txtRestoreLicenseKey.BackColor = Color.FromArgb(15, 23, 34);
+            txtRestoreLicenseKey.ForeColor = Color.White;
+            txtRestoreLicenseKey.Location = new Point(28, 354);
+            txtRestoreLicenseKey.Size = new Size(700, 26);
+            restorePromptPanel.Controls.Add(txtRestoreLicenseKey);
+
+            lblRestoreStatusMessage = new Label();
+            lblRestoreStatusMessage.Text = "";
+            lblRestoreStatusMessage.Font = new Font("Segoe UI", 9F, FontStyle.Regular);
+            lblRestoreStatusMessage.ForeColor = Color.FromArgb(253, 230, 138);
+            lblRestoreStatusMessage.Location = new Point(28, 386);
+            lblRestoreStatusMessage.Size = new Size(700, 24);
+            restorePromptPanel.Controls.Add(lblRestoreStatusMessage);
+
+            btnApproveRestore = CreateRecoveryButton("Approve && Restore Backup", 28, 418, 340, Color.FromArgb(5, 150, 105));
+            btnApproveRestore.Click += OnApproveRestoreClicked;
+            restorePromptPanel.Controls.Add(btnApproveRestore);
+
+            btnStartFresh = CreateRecoveryButton("Start Fresh Instead", 388, 418, 340, Color.FromArgb(71, 85, 105));
+            btnStartFresh.Click += OnStartFreshClicked;
+            restorePromptPanel.Controls.Add(btnStartFresh);
+
+            this.Controls.Add(restorePromptPanel);
+        }
+
+        private void UpdateRestorePreviewDetails()
+        {
+            if (cmbDiscoveredBackups == null || lblRestorePreviewDetails == null) return;
+            DiscoveredBackupItem item = cmbDiscoveredBackups.SelectedItem as DiscoveredBackupItem;
+            if (item == null) return;
+
+            lblRestorePreviewDetails.Text = string.Format(
+                "Institute   : {0}\r\n" +
+                "File Path   : {1}\r\n" +
+                "Version     : App v{2}  |  Schema Rev: {3}\r\n" +
+                "Created     : {4}  |  Size: {5}\r\n" +
+                "Status      : {6}",
+                !string.IsNullOrEmpty(item.InstituteName) ? item.InstituteName : "PrathamOne Institute",
+                item.FilePath,
+                !string.IsNullOrEmpty(item.AppVersion) ? item.AppVersion : "Unknown",
+                !string.IsNullOrEmpty(item.SchemaRevision) ? item.SchemaRevision : "Unknown",
+                !string.IsNullOrEmpty(item.CreatedAt) ? item.CreatedAt : "Unknown",
+                !string.IsNullOrEmpty(item.FileSizeHuman) ? item.FileSizeHuman : "Unknown",
+                !string.IsNullOrEmpty(item.CompatibilityMessage) ? item.CompatibilityMessage : (item.Compatible ? "Compatible" : "Version mismatch")
+            );
+
+            if (btnApproveRestore != null && !isRestoreInProgress)
+            {
+                btnApproveRestore.Enabled = item.Compatible;
+            }
+            if (lblRestoreStatusMessage != null && !isRestoreInProgress)
+            {
+                lblRestoreStatusMessage.Text = item.Compatible
+                    ? "Ready to verify cryptographic HMAC and restore."
+                    : item.CompatibilityMessage;
+            }
+        }
+
+        private void ShowRestorePromptPanel(List<DiscoveredBackupItem> backups)
+        {
+            if (this.InvokeRequired)
+            {
+                this.Invoke(new Action(() => ShowRestorePromptPanel(backups)));
+                return;
+            }
+
+            EnsureRestorePromptPanel();
+            discoveredBackupsList = backups ?? new List<DiscoveredBackupItem>();
+            cmbDiscoveredBackups.Items.Clear();
+            for (int i = 0; i < discoveredBackupsList.Count; i++)
+            {
+                cmbDiscoveredBackups.Items.Add(discoveredBackupsList[i]);
+            }
+            if (cmbDiscoveredBackups.Items.Count > 0)
+            {
+                cmbDiscoveredBackups.SelectedIndex = 0;
+            }
+            UpdateRestorePreviewDetails();
+
+            restorePromptVisible = true;
+            if (splashPanel != null) splashPanel.Visible = false;
+            if (webView != null) webView.Visible = false;
+            restorePromptPanel.Visible = true;
+            restorePromptPanel.BringToFront();
+        }
+
+        private void StopBackendProcessOnly()
+        {
+            try
+            {
+                if (backendProcess != null && !backendProcess.HasExited)
+                {
+                    if (appPort > 0 && !string.IsNullOrEmpty(desktopToken))
+                    {
+                        try
+                        {
+                            string shutdownUrl = (string.IsNullOrEmpty(appScheme) ? "https" : appScheme) + "://127.0.0.1:" + appPort + "/_desktop/shutdown";
+                            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(shutdownUrl);
+                            req.Method = "POST";
+                            req.Timeout = 1500;
+                            req.ReadWriteTimeout = 1500;
+                            req.ContentLength = 0;
+                            req.Headers.Add("X-Pratham-Client-Token", desktopToken);
+                            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
+                        }
+                        catch { }
+                        backendProcess.WaitForExit(3500);
+                    }
+                    if (!backendProcess.HasExited)
+                    {
+                        backendProcess.Kill();
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                foreach (string procName in new string[] { "prathamone_backend", "pythonw" })
+                {
+                    foreach (Process p in Process.GetProcessesByName(procName))
+                    {
+                        try { p.Kill(); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void OnApproveRestoreClicked(object sender, EventArgs e)
+        {
+            if (isRestoreInProgress || cmbDiscoveredBackups == null) return;
+            DiscoveredBackupItem selected = cmbDiscoveredBackups.SelectedItem as DiscoveredBackupItem;
+            if (selected == null) return;
+            if (!selected.Compatible)
+            {
+                lblRestoreStatusMessage.Text = selected.CompatibilityMessage;
+                return;
+            }
+
+            isRestoreInProgress = true;
+            btnApproveRestore.Enabled = false;
+            btnStartFresh.Enabled = false;
+            cmbDiscoveredBackups.Enabled = false;
+            txtRestoreLicenseKey.Enabled = false;
+            lblRestoreStatusMessage.ForeColor = Color.FromArgb(147, 197, 253);
+            lblRestoreStatusMessage.Text = "Verifying HMAC, recreating schema, and running Alembic migrations...";
+
+            string backupPath = selected.FilePath;
+            string licKey = txtRestoreLicenseKey != null ? txtRestoreLicenseKey.Text.Trim() : "";
+
+            Thread restoreThread = new Thread(() =>
+            {
+                StopBackendProcessOnly();
+                string args = "--restore-backup \"" + backupPath + "\" --approve-restore";
+                if (!string.IsNullOrEmpty(licKey))
+                {
+                    args += " --license-key \"" + licKey + "\"";
+                }
+                int exitCode;
+                string outJson;
+                RunBackendUtility(args, out exitCode, out outJson);
+                string outcome = ExtractJsonField(outJson, "outcome");
+                string msg = ExtractJsonField(outJson, "message");
+                LogInfo("[FIRST-RUN RESTORE] exit=" + exitCode + " outcome=" + outcome + " msg=" + msg);
+
+                if (exitCode == 0 && string.Equals(outcome, "restored", StringComparison.OrdinalIgnoreCase))
+                {
+                    this.BeginInvoke(new Action(() =>
+                    {
+                        isRestoreInProgress = false;
+                        restorePromptVisible = false;
+                        restorePromptPanel.Visible = false;
+                        isServiceReady = false;
+                        if (splashPanel != null) splashPanel.Visible = true;
+                        if (lblSplashStatus != null) lblSplashStatus.Text = "Backup restored! Launching your PrathamOne EduOS workspace...";
+                        Thread restartThread = new Thread(StartServices);
+                        restartThread.IsBackground = true;
+                        restartThread.Start();
+                    }));
+                }
+                else
+                {
+                    this.BeginInvoke(new Action(() =>
+                    {
+                        isRestoreInProgress = false;
+                        btnApproveRestore.Enabled = true;
+                        btnStartFresh.Enabled = true;
+                        cmbDiscoveredBackups.Enabled = true;
+                        txtRestoreLicenseKey.Enabled = true;
+                        lblRestoreStatusMessage.ForeColor = Color.FromArgb(252, 165, 165);
+                        if (exitCode == 2)
+                        {
+                            lblRestoreStatusMessage.Text = "Unlock key required: enter the backup's License Key or Recovery Secret above.";
+                            txtRestoreLicenseKey.Focus();
+                        }
+                        else
+                        {
+                            lblRestoreStatusMessage.Text = !string.IsNullOrEmpty(msg) ? msg : "Restore did not succeed (code " + exitCode + ").";
+                        }
+                    }));
+                }
+            });
+            restoreThread.IsBackground = true;
+            restoreThread.Start();
+        }
+
+        private void OnStartFreshClicked(object sender, EventArgs e)
+        {
+            if (isRestoreInProgress) return;
+            try
+            {
+                File.WriteAllText(
+                    Path.Combine(dataRoot, ".first_run_restore_dismissed"),
+                    DateTime.UtcNow.ToString("o") + Environment.NewLine
+                );
+            }
+            catch { }
+
+            restorePromptVisible = false;
+            if (restorePromptPanel != null) restorePromptPanel.Visible = false;
+            if (splashPanel != null) splashPanel.Visible = true;
+            if (lblSplashStatus != null) lblSplashStatus.Text = "Starting fresh PrathamOne EduOS workspace...";
+            ContinueToWorkspace();
+        }
+
         private void OnOpenDiagnosticsLogClicked(object sender, EventArgs e)
         {
             try
@@ -1821,47 +2337,8 @@ namespace PrathamOne
 
         private void ShutdownServices()
         {
-            // 1. Request graceful Uvicorn + SQLAlchemy + PostgreSQL shutdown first
-            try
-            {
-                if (backendProcess != null && !backendProcess.HasExited)
-                {
-                    if (appPort > 0 && !string.IsNullOrEmpty(desktopToken))
-                    {
-                        try
-                        {
-                            string shutdownUrl = (string.IsNullOrEmpty(appScheme) ? "https" : appScheme) + "://127.0.0.1:" + appPort + "/_desktop/shutdown";
-                            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(shutdownUrl);
-                            req.Method = "POST";
-                            req.Timeout = 1500;
-                            req.ReadWriteTimeout = 1500;
-                            req.ContentLength = 0;
-                            req.Headers.Add("X-Pratham-Client-Token", desktopToken);
-                            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) { }
-                        }
-                        catch { }
-                        backendProcess.WaitForExit(3500);
-                    }
-                    if (!backendProcess.HasExited)
-                    {
-                        backendProcess.Kill();
-                    }
-                }
-            }
-            catch { }
-
-            // 2. Terminate running backend / pythonw instances
-            try
-            {
-                foreach (string procName in new string[] { "prathamone_backend", "pythonw" })
-                {
-                    foreach (Process p in Process.GetProcessesByName(procName))
-                    {
-                        try { p.Kill(); } catch { }
-                    }
-                }
-            }
-            catch { }
+            // 1-2. Request graceful backend shutdown & clean up orphaned worker processes
+            StopBackendProcessOnly();
 
             // 3. Gracefully stop PrathamOne Data Vault cluster
             try

@@ -2511,6 +2511,234 @@ def run_cli_backup(
             _stop_postgres_graceful(app_root, started_pg_proc, data_root)
 
 
+def run_cli_discover_backups(
+    app_root: Path,
+    backend_dir: Path,
+    data_root: Path,
+    *,
+    check_fresh_db: bool = False,
+    license_key: Optional[str] = None,
+) -> tuple[int, dict]:
+    """Read-only multi-drive & folder discovery for valid .edu v3 snapshots and prior data vaults."""
+    os.environ.setdefault("PRATHAM_APP_ROOT", str(app_root))
+    os.environ.setdefault("PRATHAM_DATA_ROOT", str(data_root))
+    os.environ.setdefault("HOUSEKEEPING_BACKUPS_DIR", str(data_root / "backups"))
+    os.environ.setdefault("HOUSEKEEPING_LEGACY_BACKUPS_DIR", str(data_root / "data" / "backups"))
+
+    from app.services.housekeeping_service import HousekeepingService
+
+    eff_lic = (license_key or "").strip() or None
+    if not eff_lic:
+        cfg_file = data_root / "setup_config.json"
+        if not cfg_file.is_file() and (app_root / "setup_config.json").is_file():
+            cfg_file = app_root / "setup_config.json"
+        if cfg_file.is_file():
+            try:
+                cfg_data = json.loads(cfg_file.read_text(encoding="utf-8", errors="ignore"))
+                eff_lic = (cfg_data.get("serial_number") or "").strip() or None
+            except Exception:
+                pass
+
+    discovery = HousekeepingService.discover_existing_backups(
+        active_license_number=eff_lic,
+    )
+    dismissed = (data_root / ".first_run_restore_dismissed").is_file()
+    discovery["prompt_dismissed"] = dismissed
+    discovery["is_fresh_seed"] = None
+
+    if check_fresh_db:
+        env_path = data_root / ".env"
+        if not env_path.is_file() and (app_root / ".env").is_file():
+            env_path = app_root / ".env"
+        env_vars = _load_env_file(env_path)
+        for k, v in env_vars.items():
+            os.environ.setdefault(k, v)
+        started_pg_proc = None
+        try:
+            pg_port = int(env_vars.get("POSTGRES_PORT") or os.environ.get("POSTGRES_PORT") or "5432")
+            data_dir = data_root / "data"
+            if (data_dir / "PG_VERSION").is_file() and (_resolve_datastore_dir(app_root) / "bin" / "postgres.exe").is_file():
+                own_pid = data_dir / "postmaster.pid"
+                already_up = False
+                if own_pid.is_file():
+                    try:
+                        lines = own_pid.read_text(encoding="utf-8", errors="ignore").splitlines()
+                        if len(lines) >= 4 and lines[3].strip().isdigit():
+                            cand = int(lines[3].strip())
+                            if _is_port_in_use(cand):
+                                pg_port = cand
+                                already_up = True
+                    except Exception:
+                        pass
+                if not already_up:
+                    started_pg_proc, pg_port = _start_embedded_postgres(
+                        app_root,
+                        backend_dir,
+                        data_root=data_root,
+                        run_bootstrap=False,
+                    )
+                os.environ["POSTGRES_PORT"] = str(pg_port)
+                os.environ["DATABASE_URL"] = _resolve_vault_or_env_db_url(data_root, pg_port, env_vars)
+
+                async def _check_fresh() -> bool:
+                    from app.core.database import AsyncSessionLocal, engine
+
+                    try:
+                        async with AsyncSessionLocal() as db:
+                            return await HousekeepingService.is_fresh_default_database(db)
+                    finally:
+                        await engine.dispose()
+
+                discovery["is_fresh_seed"] = asyncio.run(_check_fresh())
+            else:
+                discovery["is_fresh_seed"] = True
+        except Exception as exc:
+            logging.getLogger("app").debug("Fresh DB check skipped: %s", exc)
+            discovery["is_fresh_seed"] = None
+        finally:
+            if started_pg_proc is not None:
+                _stop_postgres_graceful(app_root, started_pg_proc, data_root)
+
+    return 0, discovery
+
+
+def run_cli_restore_backup(
+    app_root: Path,
+    backend_dir: Path,
+    data_root: Path,
+    *,
+    backup_path: str,
+    approved: bool = False,
+    license_key: Optional[str] = None,
+    registered_email: Optional[str] = None,
+    recovery_secret: Optional[str] = None,
+    actor: str = "cli",
+) -> tuple[int, dict]:
+    """Explicitly approved, version-gated CLI restore of a discovered .edu v3 archive."""
+    if not approved:
+        return 1, {"outcome": "blocked", "error": "Explicit user approval (--approve-restore) is required."}
+
+    os.environ["PRATHAM_APP_ROOT"] = str(app_root)
+    os.environ["PRATHAM_DATA_ROOT"] = str(data_root)
+    os.environ["HOUSEKEEPING_BACKUPS_DIR"] = str(data_root / "backups")
+    os.environ["HOUSEKEEPING_LEGACY_BACKUPS_DIR"] = str(data_root / "data" / "backups")
+
+    env_path = data_root / ".env"
+    if not env_path.is_file() and (app_root / ".env").is_file():
+        env_path = app_root / ".env"
+    env_vars = _load_env_file(env_path)
+    if env_path.is_file():
+        os.environ["PRATHAM_ENV_FILE"] = str(env_path)
+        for k, v in env_vars.items():
+            os.environ.setdefault(k, v)
+
+    started_pg_proc = None
+    try:
+        from app.services.edu_backup_crypto import (
+            EduBackupUnlockError,
+            EduBackupVersionConflictError,
+        )
+        from app.services.housekeeping_service import HousekeepingService
+
+        pg_port = int(env_vars.get("POSTGRES_PORT") or os.environ.get("POSTGRES_PORT") or "5432")
+        data_dir = data_root / "data"
+        if (_resolve_datastore_dir(app_root) / "bin" / "postgres.exe").is_file():
+            own_pid = data_dir / "postmaster.pid"
+            already_up = False
+            if own_pid.is_file():
+                try:
+                    lines = own_pid.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    if len(lines) >= 4 and lines[3].strip().isdigit():
+                        cand = int(lines[3].strip())
+                        if _is_port_in_use(cand):
+                            pg_port = cand
+                            already_up = True
+                except Exception:
+                    pass
+            if not already_up:
+                started_pg_proc, pg_port = _start_embedded_postgres(
+                    app_root,
+                    backend_dir,
+                    data_root=data_root,
+                    run_bootstrap=False,
+                )
+            os.environ["POSTGRES_PORT"] = str(pg_port)
+            os.environ["DATABASE_URL"] = _resolve_vault_or_env_db_url(data_root, pg_port, env_vars)
+
+        eff_lic = (license_key or "").strip() or None
+        if not eff_lic:
+            cfg_file = data_root / "setup_config.json"
+            if not cfg_file.is_file() and (app_root / "setup_config.json").is_file():
+                cfg_file = app_root / "setup_config.json"
+            if cfg_file.is_file():
+                try:
+                    cfg_data = json.loads(cfg_file.read_text(encoding="utf-8", errors="ignore"))
+                    eff_lic = (cfg_data.get("serial_number") or "").strip() or None
+                except Exception:
+                    pass
+
+        async def _exec_restore() -> dict:
+            from sqlalchemy import select
+            from app.core.database import AsyncSessionLocal, engine
+            from app.models.user import User
+
+            try:
+                async with AsyncSessionLocal() as db:
+                    actor_user: Optional[User] = None
+                    try:
+                        actor_user = (
+                            await db.execute(select(User).where(User.role.in_(["admin", "sysadmin"])).order_by(User.id.asc()).limit(1))
+                        ).scalar_one_or_none()
+                    except Exception:
+                        actor_user = None
+                    if actor_user is None:
+                        actor_user = User(id=None, username=actor or "installer", role="admin", institution_id=1)
+
+                    return await HousekeepingService.restore_edu_file_path(
+                        db=db,
+                        file_path=backup_path,
+                        user=actor_user,
+                        approved=True,
+                        reason=f"User-approved clean install / first-run restore via {actor}",
+                        license_number=eff_lic,
+                        registered_email=(registered_email or "").strip() or None,
+                        tenant_recovery_secret=(recovery_secret or "").strip() or None,
+                        institution_id=actor_user.institution_id or 1,
+                        skip_safety_snapshot_if_empty=True,
+                    )
+            finally:
+                await engine.dispose()
+
+        restore_result = asyncio.run(_exec_restore())
+
+        # Stamp bootstrap marker and remove clean-install setup_config.json so restored data is never overwritten
+        try:
+            alembic_dir = backend_dir / "alembic" / "versions"
+            stamp_src = b"standalone"
+            if alembic_dir.exists():
+                stamp_src += "|".join(sorted(p.name for p in alembic_dir.iterdir())).encode("utf-8")
+            current_stamp = hashlib.sha256(stamp_src).hexdigest()
+            data_dir.mkdir(parents=True, exist_ok=True)
+            (data_dir / ".bootstrap_complete").write_text(current_stamp, encoding="utf-8")
+            for cfg_candidate in (data_root / "setup_config.json", app_root / "setup_config.json"):
+                if cfg_candidate.is_file():
+                    cfg_candidate.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+        return 0, {"outcome": "restored", **restore_result}
+    except EduBackupVersionConflictError as exc:
+        return 3, {"outcome": "version_conflict", "error": str(exc)}
+    except EduBackupUnlockError as exc:
+        return 2, {"outcome": "unlock_required", "error": str(exc)}
+    except Exception as exc:
+        logging.getLogger("app").exception("CLI restore backup failed")
+        return 1, {"outcome": "failed", "error": str(exc)}
+    finally:
+        if started_pg_proc is not None:
+            _stop_postgres_graceful(app_root, started_pg_proc, data_root)
+
+
 def _verify_pyd_integrity() -> None:
     """Verify compiled app/core and app/services .pyd binaries against the embedded release manifest."""
     exe_name = Path(sys.executable).name.lower()
@@ -2562,6 +2790,13 @@ def main():
     parser.add_argument("--seal-vault", action="store_true", help="Initialize and seal embedded PostgreSQL with DPAPI vault & SCRAM-SHA-256 and exit")
     parser.add_argument("--backup-now", action="store_true", help="Run a headless verified PostgreSQL backup and exit")
     parser.add_argument("--prune", action="store_true", help="Apply GFS retention pruning alongside --backup-now")
+    parser.add_argument("--discover-backups", action="store_true", help="Read-only multi-drive discovery of valid .edu v3 snapshots and prior data vaults")
+    parser.add_argument("--check-fresh-db", action="store_true", help="Include empty/fresh-seed database check in --discover-backups output")
+    parser.add_argument("--restore-backup", default="", help="Path to an existing .edu v3 archive to restore")
+    parser.add_argument("--approve-restore", action="store_true", help="Explicit user approval flag required by --restore-backup")
+    parser.add_argument("--license-key", default="", help="Optional license key used to unlock .edu v3 backup Slot 1")
+    parser.add_argument("--registered-email", default="", help="Optional registered email used with --recovery-secret for Slot 2")
+    parser.add_argument("--recovery-secret", default="", help="Optional email recovery secret for Slot 2")
     parser.add_argument("--data-root", default="", help="Explicit user-writable data root override for data/, logs/, backups/, and .env")
     parser.add_argument("--json-out", default="", help="Optional JSON output file path for --preflight-check / --migrate-only")
     parser.add_argument("--backup-path", default="", help="Verified pre-upgrade backup path recorded in upgrade_audit.jsonl")
@@ -2646,6 +2881,46 @@ def main():
             backup_path=args.backup_path.strip() or None,
             actor=args.actor or "installer",
             start_pg=True,
+        )
+        if args.json_out.strip():
+            out_path = Path(args.json_out.strip())
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        sys.exit(code)
+
+    if args.discover_backups:
+        _verify_pyd_integrity()
+        code, result = run_cli_discover_backups(
+            APP_ROOT,
+            BACKEND_DIR,
+            DATA_ROOT,
+            check_fresh_db=bool(args.check_fresh_db),
+            license_key=args.license_key,
+        )
+        if args.json_out.strip():
+            out_path = Path(args.json_out.strip())
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        sys.exit(code)
+
+    if args.restore_backup:
+        _verify_pyd_integrity()
+        active_logs_dir = _resolve_logs_dir(APP_ROOT, DATA_ROOT, create_app_logs=True)
+        os.environ["PRATHAM_LOGS_DIR"] = str(active_logs_dir)
+        core_log_path = active_logs_dir / "core_service.log"
+        _configure_rotating_logging(core_log_path)
+        code, result = run_cli_restore_backup(
+            APP_ROOT,
+            BACKEND_DIR,
+            DATA_ROOT,
+            backup_path=args.restore_backup,
+            approved=bool(args.approve_restore),
+            license_key=args.license_key,
+            registered_email=args.registered_email,
+            recovery_secret=args.recovery_secret,
+            actor=args.actor or "cli",
         )
         if args.json_out.strip():
             out_path = Path(args.json_out.strip())

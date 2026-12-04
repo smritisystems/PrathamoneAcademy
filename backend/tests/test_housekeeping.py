@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-11
-#  * @updated     2026-11-29
+#  * @updated     2026-12-04
 #  *
 #  * @description Backend integration & governance test suite for the Housekeeping module (RBAC, backups, checksum verification, GFS pruning, restore guards, VACUUM, reconciliation, settings sync, and navigation registry).
 #  */
@@ -1163,6 +1163,286 @@ def test_housekeeping_scheduler_commands_neutral_and_handles_midnight(monkeypatc
     desktop_cmds = HousekeepingService._build_scheduler_commands({"backup_time": "03:45"})
     assert "--backup-now --prune" in desktop_cmds["windows_task_scheduler"]
     assert "/ST 03:45" in desktop_cmds["windows_task_scheduler"]
+
+
+def _build_signed_test_edu_bytes(
+    *,
+    institute_name: str,
+    app_version: str,
+    alembic_head: str,
+    tenant_uuid: str = "tenant-discovery-test",
+    license_number: str = "PRATHAM-TEST-2026",
+    payload: bytes = b"PGDMP_TEST_STREAM_DATA",
+) -> bytes:
+    from app.services.edu_backup_crypto import encrypt_edu_v3
+
+    return encrypt_edu_v3(
+        payload,
+        app_version=app_version,
+        alembic_head=alembic_head,
+        tenant_uuid=tenant_uuid,
+        license_number=license_number,
+        institute_name=institute_name,
+        label="manual",
+        created_by="pytest",
+    )
+
+
+def test_discover_existing_backups_scans_drives_skips_system_dirs_and_ranks_newest_first(
+    monkeypatch, tmp_path
+):
+    """Verify multi-drive & institute folder discovery skips OS/system folders, detects PG_VERSION vaults, and sorts newest-first."""
+    from app.services.edu_backup_crypto import inspect_edu_bytes
+
+    drive_d = tmp_path / "DriveD"
+    drive_e = tmp_path / "DriveE"
+
+    old_dir = drive_d / "PrathamOneEduOS" / "backups"
+    new_dir = drive_d / "Academy_Backups"
+    win_dir = drive_d / "Windows" / "System32"
+    prog_dir = drive_d / "Program Files" / "SomeVendor"
+    recycle_dir = drive_d / "$Recycle.Bin" / "S-1-5-21"
+    vault_dir = drive_e / "PrathamOneEduOS" / "data"
+    corrupt_dir = drive_e / "PrathamOne_Backups"
+
+    for d in (old_dir, new_dir, win_dir, prog_dir, recycle_dir, vault_dir, corrupt_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    older_edu = old_dir / "apex_older.edu"
+    newer_edu = new_dir / "brilliance_newer.edu"
+    older_edu.write_bytes(
+        _build_signed_test_edu_bytes(
+            institute_name="Apex Coaching Institute",
+            app_version="1.190.0",
+            alembic_head="rev_old_01",
+        )
+    )
+    time.sleep(0.02)
+    newer_edu.write_bytes(
+        _build_signed_test_edu_bytes(
+            institute_name="Brilliance Academy",
+            app_version="1.209.0",
+            alembic_head="rev_cur_02",
+        )
+    )
+
+    # System & ignored directories must never be scanned/returned
+    ignored_bytes = _build_signed_test_edu_bytes(
+        institute_name="Ignored System File",
+        app_version="1.200.0",
+        alembic_head="rev_ign",
+    )
+    (win_dir / "system_should_ignore.edu").write_bytes(ignored_bytes)
+    (prog_dir / "prog_should_ignore.edu").write_bytes(ignored_bytes)
+    (recycle_dir / "recycled_should_ignore.edu").write_bytes(ignored_bytes)
+
+    # Corrupted .edu file should be skipped gracefully without breaking scan
+    (corrupt_dir / "corrupted_broken.edu").write_bytes(b"NOT_A_VALID_EDU_ARCHIVE" * 10)
+
+    # Prior PostgreSQL data vault (PG_VERSION)
+    (vault_dir / "PG_VERSION").write_text("16\n", encoding="utf-8")
+
+    # Control timestamps cleanly by patching created_at extracted from manifest
+    orig_inspect = inspect_edu_bytes
+
+    def _patched_inspect(raw_bytes, **kwargs):
+        info = orig_inspect(raw_bytes, **kwargs)
+        if info.get("institute_name") == "Apex Coaching Institute":
+            info["created_at"] = "2026-10-01T08:00:00+00:00"
+        elif info.get("institute_name") == "Brilliance Academy":
+            info["created_at"] = "2026-12-01T14:30:00+00:00"
+        return info
+
+    monkeypatch.setattr(housekeeping_service_module, "inspect_edu_bytes", _patched_inspect)
+
+    result = HousekeepingService.discover_existing_backups(
+        running_version="1.209.1",
+        search_roots=[],
+        fixed_drives=[drive_d, drive_e],
+        active_license_number="PRATHAM-TEST-2026",
+    )
+
+    assert result["running_version"] == "1.209.1"
+    assert result["count"] == 2
+    assert len(result["backups"]) == 2
+    assert result["backups"][0]["institute_name"] == "Brilliance Academy"
+    assert result["backups"][1]["institute_name"] == "Apex Coaching Institute"
+    assert Path(result["backups"][0]["file_path"]) == newer_edu.resolve()
+    assert result["backups"][0]["app_version"] == "1.209.0"
+    assert result["backups"][0]["schema_revision"] == "rev_cur_02"
+    assert result["backups"][0]["hmac_verified"] is True
+    assert result["backups"][0]["compatible"] is True
+    assert result["backups"][0]["file_size"] > 0
+
+    filenames = {b["filename"] for b in result["backups"]}
+    assert "system_should_ignore.edu" not in filenames
+    assert "prog_should_ignore.edu" not in filenames
+    assert "recycled_should_ignore.edu" not in filenames
+    assert "corrupted_broken.edu" not in filenames
+
+    assert result["prior_vault_count"] == 1
+    assert Path(result["prior_vaults"][0]["file_path"]) == vault_dir.resolve()
+    assert result["prior_vaults"][0]["pg_version"] == "16"
+
+
+def test_discover_existing_backups_version_compatibility_checks(tmp_path):
+    """Verify semantic version lock marks older/equal backups compatible and newer backups upgrade_required."""
+    backup_root = tmp_path / "VersionBackups"
+    backup_root.mkdir()
+
+    (backup_root / "v_older.edu").write_bytes(
+        _build_signed_test_edu_bytes(
+            institute_name="Legacy Coaching",
+            app_version="1.200.0",
+            alembic_head="rev_200",
+        )
+    )
+    (backup_root / "v_equal.edu").write_bytes(
+        _build_signed_test_edu_bytes(
+            institute_name="Current Coaching",
+            app_version="1.209.1",
+            alembic_head="rev_209",
+        )
+    )
+    (backup_root / "v_newer.edu").write_bytes(
+        _build_signed_test_edu_bytes(
+            institute_name="Future Coaching",
+            app_version="2.0.0",
+            alembic_head="rev_future",
+        )
+    )
+
+    result = HousekeepingService.discover_existing_backups(
+        running_version="1.209.1",
+        search_roots=[backup_root],
+        fixed_drives=[],
+        active_license_number="PRATHAM-TEST-2026",
+    )
+
+    by_inst = {item["institute_name"]: item for item in result["backups"]}
+    assert by_inst["Legacy Coaching"]["compatible"] is True
+    assert by_inst["Legacy Coaching"]["version_status"] == "migrate_forward"
+    assert by_inst["Legacy Coaching"]["requires_alembic_upgrade"] is True
+
+    assert by_inst["Current Coaching"]["compatible"] is True
+    assert by_inst["Current Coaching"]["version_status"] == "equal"
+    assert by_inst["Current Coaching"]["requires_alembic_upgrade"] is False
+
+    assert by_inst["Future Coaching"]["compatible"] is False
+    assert by_inst["Future Coaching"]["version_status"] == "upgrade_required"
+
+
+@pytest.mark.asyncio
+async def test_approved_edu_restore_flow_guards_migrates_and_logs_history(
+    db, test_institution, admin_user, monkeypatch, tmp_path
+):
+    """Verify explicit approval guard, version check, safety snapshot handling, pg_restore, Alembic upgrade, and RESTORE audit log."""
+    from app.services.financial_governance_service import FinancialGovernanceService
+    from app.services.system_integrity_service import SystemIntegrityService
+    import app.core.database as core_db_module
+
+    backup_file = tmp_path / "approved_restore.edu"
+    backup_file.write_bytes(
+        _build_signed_test_edu_bytes(
+            institute_name="Approved Restore Academy",
+            app_version="1.200.0",
+            alembic_head="rev_old_schema",
+            tenant_uuid="tenant-approved-01",
+            license_number="PRATHAM-RESTORE-8888",
+        )
+    )
+
+    # 1. Verify fresh-database detection across empty, seeded, and previously-restored states (independent of session test order)
+    class _ScalarResult:
+        def __init__(self, val):
+            self._val = val
+
+        def scalar_one_or_none(self):
+            return self._val
+
+        def scalar(self):
+            return self._val
+
+    class _FakeFreshDb:
+        def __init__(self, *, has_hist_tbl: str | None = "system_version_history", restore_count: int = 0):
+            self._has_hist_tbl = has_hist_tbl
+            self._restore_count = restore_count
+
+        async def execute(self, stmt):
+            sql_txt = str(stmt)
+            if "to_regclass('public.system_version_history')" in sql_txt:
+                return _ScalarResult(self._has_hist_tbl)
+            if "FROM system_version_history" in sql_txt:
+                return _ScalarResult(self._restore_count)
+            return _ScalarResult(0)
+
+    monkeypatch.setattr(HousekeepingService, "_database_has_user_records", AsyncMock(return_value=False))
+    assert await HousekeepingService.is_fresh_default_database(_FakeFreshDb(restore_count=0)) is True
+    assert await HousekeepingService.is_fresh_default_database(_FakeFreshDb(restore_count=1)) is False
+    monkeypatch.setattr(HousekeepingService, "_database_has_user_records", AsyncMock(return_value=True))
+    assert await HousekeepingService.is_fresh_default_database(_FakeFreshDb(restore_count=0)) is False
+
+    # 2. Unapproved restore must never mutate state or touch database
+    with pytest.raises(ValueError, match="Explicit user approval"):
+        await HousekeepingService.restore_edu_file_path(
+            db,
+            backup_file,
+            admin_user,
+            approved=False,
+            license_number="PRATHAM-RESTORE-8888",
+        )
+
+    # 3. Approved restore executes decryption, optional safety snapshot check, recreate/restore, alembic upgrade, and RESTORE log
+    monkeypatch.setattr(housekeeping_service_module.settings, "VERSION", "1.209.1")
+    recreate_mock = AsyncMock(return_value=None)
+    alembic_mock = AsyncMock(return_value=None)
+    safety_mock = AsyncMock(return_value={"filename": "auto_safety.edu"})
+    dispose_mock = AsyncMock(return_value=None)
+    history_mock = AsyncMock(return_value=None)
+    reconcile_mock = AsyncMock(
+        return_value={"is_reconciled": True, "ledger_audit": {"variance": 0.0}, "broken_invoices": []}
+    )
+
+    class _PostSessionCtx:
+        async def __aenter__(self):
+            return db
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(HousekeepingService, "_recreate_and_restore_pg_db", recreate_mock)
+    monkeypatch.setattr(HousekeepingService, "_run_alembic_upgrade", alembic_mock)
+    monkeypatch.setattr(HousekeepingService, "create_backup", safety_mock)
+    monkeypatch.setattr(HousekeepingService, "_database_has_user_records", AsyncMock(return_value=True))
+    monkeypatch.setattr(housekeeping_service_module, "engine", SimpleNamespace(dispose=dispose_mock))
+    monkeypatch.setattr(core_db_module, "AsyncSessionLocal", lambda: _PostSessionCtx())
+    monkeypatch.setattr(FinancialGovernanceService, "reconcile_financial_ledgers", reconcile_mock)
+    monkeypatch.setattr(SystemIntegrityService, "record_version_event", history_mock)
+
+    summary = await HousekeepingService.restore_edu_file_path(
+        db,
+        backup_file,
+        admin_user,
+        approved=True,
+        reason="Pytest verified user-approved .edu v3 restore",
+        license_number="PRATHAM-RESTORE-8888",
+        institution_id=test_institution.id,
+        skip_safety_snapshot_if_empty=True,
+    )
+
+    assert summary["backup_version"] == "1.200.0"
+    assert summary["running_version"] == "1.209.1"
+    assert summary["version_status"] == "migrate_forward"
+    assert summary["alembic_upgraded"] is True
+    assert summary["safety_snapshot"] == "auto_safety.edu"
+
+    assert safety_mock.await_count == 1
+    assert recreate_mock.await_count == 1
+    assert alembic_mock.await_count == 1
+    assert history_mock.await_count == 1
+    assert history_mock.await_args.kwargs["event_type"] == "RESTORE"
+    assert history_mock.await_args.kwargs["status"] == "SUCCESS"
+
 
 
 

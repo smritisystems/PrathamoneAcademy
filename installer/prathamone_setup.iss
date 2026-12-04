@@ -20,10 +20,10 @@
 #define MyAppName "PrathamOne EduOS"
 #define MyAppDirName "PrathamOneEduOS"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.209.1"
+  #define MyAppVersion "1.209.2"
 #endif
 #ifndef MyAppFileVersion
-  #define MyAppFileVersion "1.209.1.0"
+  #define MyAppFileVersion "1.209.2.0"
 #endif
 #ifndef MyOutputBaseFilename
   #ifdef UseReleasePayload
@@ -171,8 +171,12 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Com
 ; 1. Initialize encrypted PrathamOne Data Vault in user-writable data root (SCRAM-SHA-256 + DPAPI sealed credentials)
 #ifdef UseReleasePayload
 Filename: "{app}\backend\prathamone_backend.exe"; Parameters: "--seal-vault --data-root ""{code:GetWritableDataRoot}"""; WorkingDir: "{app}\backend"; Flags: runhidden skipifdoesntexist; StatusMsg: "Initializing sealed PrathamOne Data Vault..."; Check: NeedsDbInit
+; 1b. Restore user-approved .edu v3 backup into freshly initialized vault during clean install
+Filename: "{app}\backend\prathamone_backend.exe"; Parameters: "{code:GetApprovedRestoreParams}"; WorkingDir: "{app}\backend"; Flags: runhidden skipifdoesntexist; StatusMsg: "Restoring approved PrathamOne EduOS backup..."; Check: HasApprovedRestore
 #else
 Filename: "{app}\python\python.exe"; Parameters: """{app}\backend\run_server.py"" --seal-vault --data-root ""{code:GetWritableDataRoot}"""; WorkingDir: "{app}\backend"; Flags: runhidden skipifdoesntexist; StatusMsg: "Initializing sealed PrathamOne Data Vault..."; Check: NeedsDbInit
+; 1b. Restore user-approved .edu v3 backup into freshly initialized vault during clean install
+Filename: "{app}\python\python.exe"; Parameters: """{app}\backend\run_server.py"" {code:GetApprovedRestoreParams}"; WorkingDir: "{app}\backend"; Flags: runhidden skipifdoesntexist; StatusMsg: "Restoring approved PrathamOne EduOS backup..."; Check: HasApprovedRestore
 #endif
 
 ; 2. Add Windows Firewall rule for ports 2026, HTTP 80, and HTTPS 443
@@ -230,6 +234,8 @@ var
   MediumPage: TInputOptionWizardPage;
   AdminPasswordValue: String;
   DbPortValue: String;
+  ApprovedRestorePath: String;
+  ApprovedRestoreLicense: String;
   InstallInfoPanel: TPanel;
   InstallAccentBar: TPanel;
   InstallCardTitle: TNewStaticText;
@@ -691,6 +697,154 @@ end;
 function NeedsDbInit: Boolean;
 begin
   Result := (FileExists(ExpandConstant('{app}\runtime\datastore\bin\initdb.exe')) or FileExists(ExpandConstant('{app}\pgsql\bin\initdb.exe'))) and (not IsUpgradeMode) and (not FileExists(GetWritableDataRoot('') + '\data\PG_VERSION'));
+end;
+
+function HasApprovedRestore: Boolean;
+begin
+  Result := NeedsDbInit and (ApprovedRestorePath <> '') and FileExists(ApprovedRestorePath);
+end;
+
+function GetApprovedRestoreParams(Param: String): String;
+begin
+  Result := '--restore-backup "' + ApprovedRestorePath + '" --approve-restore --actor installer --data-root "' + GetWritableDataRoot('') + '"';
+  if ApprovedRestoreLicense <> '' then
+    Result := Result + ' --license-key "' + ApprovedRestoreLicense + '"';
+end;
+
+function ExtractJsonStringValue(const JsonText, Key: String): String;
+var
+  SearchPattern: String;
+  KeyPos, ColonPos, StartQuote, I, Len: Integer;
+  Ch: Char;
+  Escaped: Boolean;
+begin
+  Result := '';
+  SearchPattern := '"' + Key + '"';
+  KeyPos := Pos(SearchPattern, JsonText);
+  if KeyPos = 0 then Exit;
+
+  ColonPos := KeyPos + Length(SearchPattern);
+  Len := Length(JsonText);
+  while (ColonPos <= Len) and (JsonText[ColonPos] <> ':') do
+    ColonPos := ColonPos + 1;
+  if ColonPos > Len then Exit;
+
+  StartQuote := ColonPos + 1;
+  while (StartQuote <= Len) and ((JsonText[StartQuote] = ' ') or (JsonText[StartQuote] = #9) or (JsonText[StartQuote] = #13) or (JsonText[StartQuote] = #10)) do
+    StartQuote := StartQuote + 1;
+  if (StartQuote > Len) or (JsonText[StartQuote] <> '"') then Exit;
+
+  Escaped := False;
+  for I := StartQuote + 1 to Len do
+  begin
+    Ch := JsonText[I];
+    if Escaped then
+    begin
+      if Ch = 'n' then Result := Result + #10
+      else if Ch = 'r' then Result := Result + #13
+      else if Ch = 't' then Result := Result + #9
+      else Result := Result + Ch;
+      Escaped := False;
+    end
+    else if Ch = '\' then
+      Escaped := True
+    else if Ch = '"' then
+      Exit
+    else
+      Result := Result + Ch;
+  end;
+end;
+
+function ExtractJsonBoolValue(const JsonText, Key: String): Boolean;
+var
+  SearchPattern, Tail: String;
+  KeyPos, ColonPos, Len: Integer;
+begin
+  Result := False;
+  SearchPattern := '"' + Key + '"';
+  KeyPos := Pos(SearchPattern, JsonText);
+  if KeyPos = 0 then Exit;
+
+  ColonPos := KeyPos + Length(SearchPattern);
+  Len := Length(JsonText);
+  while (ColonPos <= Len) and (JsonText[ColonPos] <> ':') do
+    ColonPos := ColonPos + 1;
+  if ColonPos >= Len then Exit;
+
+  Tail := LowerCase(Trim(Copy(JsonText, ColonPos + 1, 16)));
+  Result := (Pos('true', Tail) = 1);
+end;
+
+procedure PromptCleanInstallBackupRestore(const DataRootDir: String);
+var
+  LocalAppDataVault, JsonOutPath, CmdExe, CmdParams, JsonStr: String;
+  BackupPath, InstName, BackupVer, CreatedAt, CompatMsg, PromptText: String;
+  JsonAnsi: AnsiString;
+  ResultCode: Integer;
+  IsCompat: Boolean;
+begin
+  ApprovedRestorePath := '';
+  ApprovedRestoreLicense := '';
+  if IsUpgradeMode or WizardSilent then Exit;
+
+  LocalAppDataVault := ExpandConstant('{localappdata}\{#MyAppDirName}\data\PG_VERSION');
+  if FileExists(LocalAppDataVault) or FileExists(DataRootDir + '\data\PG_VERSION') then Exit;
+
+  JsonOutPath := ExpandConstant('{tmp}\prathamone_discovered_backups.json');
+  #ifdef UseReleasePayload
+  CmdExe := ExpandConstant('{app}\backend\prathamone_backend.exe');
+  CmdParams := '--discover-backups --data-root "' + DataRootDir + '" --json-out "' + JsonOutPath + '"';
+  #else
+  CmdExe := ExpandConstant('{app}\python\python.exe');
+  CmdParams := '"' + ExpandConstant('{app}\backend\run_server.py') + '" --discover-backups --data-root "' + DataRootDir + '" --json-out "' + JsonOutPath + '"';
+  #endif
+  if (LicensePage <> nil) and (Trim(LicensePage.Values[0]) <> '') then
+    CmdParams := CmdParams + ' --license-key "' + Trim(LicensePage.Values[0]) + '"';
+
+  if not FileExists(CmdExe) then Exit;
+  if not Exec(CmdExe, CmdParams, ExpandConstant('{app}\backend'), SW_HIDE, ewWaitUntilTerminated, ResultCode) then Exit;
+  if not FileExists(JsonOutPath) then Exit;
+  if not LoadStringFromFile(JsonOutPath, JsonAnsi) then Exit;
+  JsonStr := String(JsonAnsi);
+
+  BackupPath := ExtractJsonStringValue(JsonStr, 'file_path');
+  if BackupPath = '' then Exit;
+
+  InstName := ExtractJsonStringValue(JsonStr, 'institute_name');
+  if InstName = '' then InstName := 'PrathamOne Institute';
+  BackupVer := ExtractJsonStringValue(JsonStr, 'app_version');
+  if BackupVer = '' then BackupVer := 'Unknown';
+  CreatedAt := ExtractJsonStringValue(JsonStr, 'created_at');
+  if CreatedAt = '' then CreatedAt := 'Unknown date';
+  CompatMsg := ExtractJsonStringValue(JsonStr, 'compatibility_message');
+  IsCompat := ExtractJsonBoolValue(JsonStr, 'compatible');
+
+  if not IsCompat then
+  begin
+    PromptText := 'An existing PrathamOne EduOS backup was found on this PC, but it requires a newer installer version:' + #13#10 + #13#10 +
+                  'Institute: ' + InstName + #13#10 +
+                  'Backup File: ' + BackupPath + #13#10 +
+                  'Backup Version: ' + BackupVer + #13#10 +
+                  'Created: ' + CreatedAt + #13#10 +
+                  'Status: ' + CompatMsg + #13#10 + #13#10 +
+                  'Setup will proceed with a clean installation. Download the matching installer version to restore this backup.';
+    MsgBox(PromptText, mbInformation, MB_OK);
+    Exit;
+  end;
+
+  PromptText := 'Existing PrathamOne EduOS backup data was found on this PC!' + #13#10 + #13#10 +
+                'Institute: ' + InstName + #13#10 +
+                'Backup File: ' + BackupPath + #13#10 +
+                'Backup Version: ' + BackupVer + #13#10 +
+                'Created: ' + CreatedAt + #13#10 +
+                'Compatibility: ' + CompatMsg + #13#10 + #13#10 +
+                'Choose YES to Restore Existing Data, or NO to Start Fresh.';
+  if MsgBox(PromptText, mbConfirmation, MB_YESNO) = IDYES then
+  begin
+    ApprovedRestorePath := BackupPath;
+    if LicensePage <> nil then
+      ApprovedRestoreLicense := Trim(LicensePage.Values[0]);
+  end;
 end;
 
 function GetAdminPassword(Param: String): String;
@@ -1290,6 +1444,7 @@ begin
 
       SaveStringToFile(DataRootDir + '\setup_config.json', JsonContent, False);
       UpdateHostsFile(SanitizeSlug(ConfigPage.Values[0]));
+      PromptCleanInstallBackupRestore(DataRootDir);
     end;
   end;
 end;
