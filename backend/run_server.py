@@ -12,7 +12,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-25
-#  * @updated     2026-12-03
+#  * @updated     2026-12-04
 #  *
 #  * @description Standalone Windows backend entrypoint compiled with Nuitka.
 #  */
@@ -109,8 +109,15 @@ def _resolve_data_root(app_root: Path) -> Path:
         return app_root
 
     local_app_data = os.environ.get("LOCALAPPDATA")
-    if local_app_data:
-        return Path(local_app_data) / "PrathamOneEduOS"
+    local_root = (Path(local_app_data) / "PrathamOneEduOS") if local_app_data else None
+    if local_root is not None and (local_root / "data" / "PG_VERSION").is_file():
+        return local_root
+
+    if not in_program_files and (existing_local_data.is_dir() or (app_root / ".env").is_file()) and _is_dir_writable(app_root):
+        return app_root
+
+    if local_root is not None:
+        return local_root
 
     if not in_program_files and _is_dir_writable(app_root):
         return app_root
@@ -1309,16 +1316,25 @@ def _start_embedded_postgres(
             pwfile_path.write_text(pre_bundle["POSTGRES_PASSWORD"] + "\n", encoding="utf-8")
             init_auth_args = f'-U postgres -A scram-sha-256 --pwfile="{pwfile_path}" --encoding=UTF8 --locale=C --no-instructions'
 
+        pg_env = os.environ.copy()
+        extra_bins = [
+            str(pgsql_dir / "bin"),
+            str(root_dir / "backend"),
+            str(root_dir / "backend" / "_internal"),
+        ]
+        existing_path = pg_env.get("PATH", "")
+        pg_env["PATH"] = os.pathsep.join([p for p in extra_bins if p] + ([existing_path] if existing_path else []))
+
         try:
             if pg_ctl.exists():
                 # pg_ctl drops elevated Windows Admin tokens automatically before invoking initdb/postgres.
-                subprocess.run(
+                init_res = subprocess.run(
                     [str(pg_ctl), "init", "-D", str(data_dir), "-o", init_auth_args],
                     cwd=str(pg_ctl.parent),
+                    env=pg_env,
                     stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=True,
+                    capture_output=True,
+                    text=True,
                     creationflags=flags,
                 )
             else:
@@ -1328,10 +1344,23 @@ def _start_embedded_postgres(
                 else:
                     init_cmd.extend(["-A", "trust"])
                 init_cmd.extend(["--encoding=UTF8", "--locale=C", "--no-instructions"])
-                subprocess.run(
+                init_res = subprocess.run(
                     init_cmd,
-                    check=True,
+                    env=pg_env,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
                     creationflags=flags,
+                )
+            if init_res.returncode != 0:
+                combined_out = "\n".join(part for part in (init_res.stdout, init_res.stderr) if part and part.strip()).strip()
+                err_hex = f"0x{init_res.returncode & 0xFFFFFFFF:08X}" if init_res.returncode < 0 or init_res.returncode > 255 else str(init_res.returncode)
+                _append_datastore_log(
+                    logs_dir,
+                    f"PostgreSQL cluster init failed (exit={err_hex}): {combined_out or 'no output captured'}",
+                )
+                raise RuntimeError(
+                    f"PostgreSQL cluster init failed (exit={err_hex}) at {data_dir}: {combined_out or 'no output'}"
                 )
         finally:
             if pwfile_path is not None:
@@ -2629,6 +2658,8 @@ def main():
         _verify_pyd_integrity()
         active_logs_dir = _resolve_logs_dir(APP_ROOT, DATA_ROOT, create_app_logs=True)
         os.environ["PRATHAM_LOGS_DIR"] = str(active_logs_dir)
+        core_log_path = active_logs_dir / "core_service.log"
+        _configure_rotating_logging(core_log_path)
         pg_proc_seal = None
         try:
             pg_proc_seal, pg_port_seal = _start_embedded_postgres(
@@ -2638,6 +2669,9 @@ def main():
                 run_bootstrap=False,
             )
             print(json.dumps({"outcome": "sealed", "data_root": str(DATA_ROOT), "pg_port": pg_port_seal}))
+        except Exception:
+            logging.getLogger("app").exception("Sealed vault initialization failed during --seal-vault")
+            raise
         finally:
             if pg_proc_seal is not None:
                 _stop_postgres_graceful(APP_ROOT, pg_proc_seal, DATA_ROOT)

@@ -40,8 +40,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Smritisys & AITDL Networks")]
 [assembly: AssemblyProduct("PrathamOne EduOS")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 PrathamOne EduOS")]
-[assembly: AssemblyVersion("1.209.0.0")]
-[assembly: AssemblyFileVersion("1.209.0.0")]
+[assembly: AssemblyVersion("1.209.1.0")]
+[assembly: AssemblyFileVersion("1.209.1.0")]
 
 namespace PrathamOne
 {
@@ -380,6 +380,7 @@ namespace PrathamOne
         private int initialNavRetries = 0;
         private bool isServiceReady = false;
         private bool isWebViewInitialized = false;
+        private bool webViewMissing = false;
         private bool hasLoadedOnce = false;
         private bool isExiting = false;
 
@@ -628,7 +629,7 @@ namespace PrathamOne
 
             // Footer Label
             lblSplashFooter = new Label();
-            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.209.0";
+            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.209.1";
             lblSplashFooter.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular);
             lblSplashFooter.ForeColor = Color.FromArgb(130, 150, 172);
             lblSplashFooter.BackColor = SplashCanvasColor;
@@ -790,10 +791,11 @@ namespace PrathamOne
             catch (Exception ex)
             {
                 LogInfo("[WEBVIEW EXCEPTION] " + ex.ToString());
-                lblSplashStatus.Text = "Preparing WebView2 desktop engine...";
-                // If WebView2 runtime is missing or corrupt, prompt user with helpful recovery
+                lblSplashStatus.Text = "WebView2 runtime not detected. Workspace will open in default browser...";
+                // If WebView2 runtime is missing or corrupt, offer installation and fall back cleanly to browser launch once backend is ready
                 if (ex is DllNotFoundException || ex.Message.IndexOf("WebView2", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
+                    webViewMissing = true;
                     PromptWebView2Installation();
                 }
             }
@@ -1320,6 +1322,26 @@ namespace PrathamOne
             if (isWebViewInitialized)
             {
                 NavigateToApplication();
+            }
+            else if (webViewMissing)
+            {
+                LaunchFallbackBrowser();
+            }
+        }
+
+        private void LaunchFallbackBrowser()
+        {
+            string targetUrl = appScheme + "://127.0.0.1:" + appPort + "/";
+            try
+            {
+                Process.Start(new ProcessStartInfo(targetUrl) { UseShellExecute = true });
+                lblSplashStatus.Text = "Running in browser mode at " + targetUrl + " (tray active).";
+                LogInfo("[BROWSER FALLBACK] Opened default browser to: " + targetUrl);
+            }
+            catch (Exception ex)
+            {
+                LogInfo("[BROWSER FALLBACK ERROR] " + ex.Message);
+                lblSplashStatus.Text = "Open " + targetUrl + " in Chrome or Edge to access workspace.";
             }
         }
 

@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-15
-#  * @updated     2026-11-27
+#  * @updated     2026-12-04
 #  *
 #  * @description Automated build pipeline: compiles React frontend, stages embedded runtimes,
 #  */
@@ -122,10 +122,25 @@ def build_frontend(root_dir: Path):
     print(f"[BUILD SUCCESS] Clean frontend compiled into: {dist_dir}")
 
 
+def _ensure_pgsql_vc_runtimes(bin_dir: Path):
+    """Copy VC++ 2015-2022 runtime DLLs into PostgreSQL bin/ so fresh Windows PCs never hit missing DLL errors."""
+    if not bin_dir.is_dir():
+        return
+    for junk in bin_dir.glob("._*"):
+        junk.unlink(missing_ok=True)
+    for dll_name in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"):
+        if not (bin_dir / dll_name).is_file():
+            for cand in (Path(sys.executable).resolve().parent / dll_name, Path(r"C:\Windows\System32") / dll_name):
+                if cand.is_file():
+                    shutil.copy2(cand, bin_dir / dll_name)
+                    break
+
+
 def stage_embedded_pgsql(staging_dir: Path, download_if_missing: bool = False):
     """Ensure PostgreSQL 16 portable binaries are staged."""
     pgsql_dest = staging_dir / "pgsql"
     if (pgsql_dest / "bin" / "initdb.exe").exists():
+        _ensure_pgsql_vc_runtimes(pgsql_dest / "bin")
         print(f"[BUILD 2/4] Embedded PostgreSQL binaries already staged at: {pgsql_dest}")
         return
 
@@ -139,6 +154,7 @@ def stage_embedded_pgsql(staging_dir: Path, download_if_missing: bool = False):
         for sub in ["bin", "lib", "share"]:
             if (pg_local / sub).exists():
                 shutil.copytree(pg_local / sub, pgsql_dest / sub, dirs_exist_ok=True)
+        _ensure_pgsql_vc_runtimes(pgsql_dest / "bin")
         print("[BUILD SUCCESS] Staged PostgreSQL from local installation.")
         return
 
@@ -152,6 +168,7 @@ def stage_embedded_pgsql(staging_dir: Path, download_if_missing: bool = False):
         with zipfile.ZipFile(zip_path, "r") as z:
             z.extractall(staging_dir)
         zip_path.unlink()
+        _ensure_pgsql_vc_runtimes(pgsql_dest / "bin")
         print("[BUILD SUCCESS] Downloaded and staged PostgreSQL portable binaries.")
     else:
         print("[BUILD NOTICE] To bundle portable PostgreSQL, place 'bin', 'lib', 'share' in:")

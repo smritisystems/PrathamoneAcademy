@@ -20,10 +20,10 @@
 #define MyAppName "PrathamOne EduOS"
 #define MyAppDirName "PrathamOneEduOS"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.209.0"
+  #define MyAppVersion "1.209.1"
 #endif
 #ifndef MyAppFileVersion
-  #define MyAppFileVersion "1.209.0.0"
+  #define MyAppFileVersion "1.209.1.0"
 #endif
 #ifndef MyOutputBaseFilename
   #ifdef UseReleasePayload
@@ -79,14 +79,14 @@ Name: "installrootca"; Description: "Install local SSL certificate for trusted H
 [Dirs]
 Name: "{app}"
 ; Institute Templates, Bulk Import Samples & Exports Workspace (user edits preserved across upgrades via onlyifdoesntexist)
-Name: "{app}\share"
-Name: "{app}\share\templates"
-Name: "{app}\share\imports"
-Name: "{app}\share\exports"
-Name: "{code:GetWritableDataRoot}"
-Name: "{code:GetWritableDataRoot}\data"
-Name: "{code:GetWritableDataRoot}\backups"
-Name: "{code:GetWritableDataRoot}\logs"
+Name: "{app}\share"; Permissions: users-modify
+Name: "{app}\share\templates"; Permissions: users-modify
+Name: "{app}\share\imports"; Permissions: users-modify
+Name: "{app}\share\exports"; Permissions: users-modify
+Name: "{code:GetWritableDataRoot}"; Permissions: users-modify
+Name: "{code:GetWritableDataRoot}\data"; Permissions: users-modify
+Name: "{code:GetWritableDataRoot}\backups"; Permissions: users-modify
+Name: "{code:GetWritableDataRoot}\logs"; Permissions: users-modify
 
 [Files]
 #ifdef UseReleasePayload
@@ -166,7 +166,7 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 
 [Run]
 ; 0. Verify and install Microsoft Edge WebView2 Runtime silently if missing on target machine
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""& {{ [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object System.Net.WebClient).DownloadFile('https://go.microsoft.com/fwlink/p/?LinkId=2124703', '$env:TEMP\MicrosoftEdgeWebview2Setup.exe'); Start-Process -FilePath '$env:TEMP\MicrosoftEdgeWebview2Setup.exe' -ArgumentList '/silent /install' -Wait }}"""; Flags: runhidden; StatusMsg: "Verifying and configuring Microsoft Edge WebView2 Runtime..."; Check: not IsWebView2Installed
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""try {{ [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $wv = '{tmp}\MicrosoftEdgeWebview2Setup.exe'; (New-Object System.Net.WebClient).DownloadFile('https://go.microsoft.com/fwlink/p/?LinkId=2124703', $wv); Start-Process -FilePath $wv -ArgumentList '/silent /install' -Wait }} catch {{ }}"""; Flags: runhidden; StatusMsg: "Verifying and configuring Microsoft Edge WebView2 Runtime..."; Check: not IsWebView2Installed
 
 ; 1. Initialize encrypted PrathamOne Data Vault in user-writable data root (SCRAM-SHA-256 + DPAPI sealed credentials)
 #ifdef UseReleasePayload
