@@ -12,7 +12,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-25
-#  * @updated     2026-12-03
+#  * @updated     2026-12-04
 #  *
 #  * @description Automated Pre-Build & Post-Build Governance Auditor enforcing AGENTS.md / installer policies.
 #  */
@@ -289,7 +289,15 @@ class PolicyAuditor:
         else:
             self.ok("DPDP-UNINSTALL-SILENT", "Uninstall lifecycle handles interactive prompts and silent flags cleanly")
 
-        # Hygiene script validation
+        # Hygiene script validation & Data Vault share\ exclusion guard
+        if 'Excludes: "share\\*"' in iss_txt:
+            self.fail(
+                "DPDP-DATASTORE-SHARE",
+                "prathamone_setup.iss uses unanchored Excludes: \"share\\*\" which silently strips runtime\\datastore\\share\\ (postgres.bki). Use Excludes: \"\\share\\*\".",
+            )
+        elif 'Excludes: "\\share\\*"' in iss_txt:
+            self.ok("DPDP-DATASTORE-SHARE", "Anchored Excludes: \"\\share\\*\" preserves runtime\\datastore\\share\\postgres.bki")
+
         try:
             from scripts.check_release_hygiene import run_audit
             if run_audit(fix=False):

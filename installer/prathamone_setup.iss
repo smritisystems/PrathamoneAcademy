@@ -20,10 +20,10 @@
 #define MyAppName "PrathamOne EduOS"
 #define MyAppDirName "PrathamOneEduOS"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.209.2"
+  #define MyAppVersion "1.210.0"
 #endif
 #ifndef MyAppFileVersion
-  #define MyAppFileVersion "1.209.2.0"
+  #define MyAppFileVersion "1.210.0.0"
 #endif
 #ifndef MyOutputBaseFilename
   #ifdef UseReleasePayload
@@ -90,8 +90,8 @@ Name: "{code:GetWritableDataRoot}\logs"; Permissions: users-modify
 
 [Files]
 #ifdef UseReleasePayload
-; Self-contained Windows Release Payload (exclude share\ here so user-modified share\ files are preserved via onlyifdoesntexist below)
-Source: "..\build_staging\release_payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "share\*"
+; Self-contained Windows Release Payload (leading backslash excludes ONLY top-level share\ while preserving runtime\datastore\share\)
+Source: "..\build_staging\release_payload\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "\share\*"
 #else
 ; Branding and Icon Assets
 Source: "assets\app_icon.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
