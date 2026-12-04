@@ -16,7 +16,7 @@ Ismein milte hain 33 connected modules, ek hi Single Source of Truth record par.
 
 5
 00:01:49,500 --> 00:02:18,360
-Kya aapko staff ke student numbers leak karne ya fees entries chhedne ka dar rehta hai? PrathamOne ka CodeX Privacy Studio daily screens par phone numbers ko mask rakhta hai, jo sirf PIN se unlock hote hain. Saath hi default View-First mode, 7-table delete lock aur daily cash drawer counting se cash fraud bilkul band ho jaata hai.
+Kya aapko staff ke student numbers leak karne ya fees entries chhedne kaa dar rehta hai? PrathamOne ka CodeX Privacy Studio daily screens par phone numbers ko mask rakhta hai, jo sirf PIN se unlock hote hain. Saath hi default View-First mode, 7-table delete lock aur daily cash drawer counting se cash fraud bilkul band ho jaata hai.
 
 6
 00:02:18,360 --> 00:02:45,660
