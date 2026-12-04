@@ -1191,6 +1191,9 @@ def _run_inprocess_bootstrap(root_dir: Path, backend_dir: Path, pg_port: int, da
     if not (assets_dir / "prathamone_ssl_cert.pem").exists() and _is_dir_writable(assets_dir):
         generate_local_pki(assets_dir, extra_slugs=[slug] if slug else None)
 
+    # Normal server boot MUST strictly validate DB/secret security without diagnostic bypass
+    os.environ.pop("PRATHAM_CLI_DIAGNOSTIC", None)
+
     app_ver, build_num = _resolve_app_version_metadata()
     bootstrap_marker = effective_root / ".bootstrap_complete"
     try:
@@ -2088,6 +2091,7 @@ def run_integrity_check(
     _env_path, env_vars = _preload_data_root_env(app_root, data_root)
     os.environ["PRATHAM_APP_ROOT"] = str(app_root)
     os.environ["PRATHAM_DATA_ROOT"] = str(data_root)
+    os.environ["PRATHAM_CLI_DIAGNOSTIC"] = "1"
     app_version, build_number = _resolve_app_version_metadata()
 
     from app.services.system_integrity_service import SystemIntegrityService
@@ -2213,6 +2217,7 @@ def run_repair(
     _env_path, env_vars = _preload_data_root_env(app_root, data_root)
     os.environ["PRATHAM_APP_ROOT"] = str(app_root)
     os.environ["PRATHAM_DATA_ROOT"] = str(data_root)
+    os.environ["PRATHAM_CLI_DIAGNOSTIC"] = "1"
     app_version, build_number = _resolve_app_version_metadata()
 
     from app.services.system_integrity_service import SystemIntegrityService
@@ -2522,6 +2527,7 @@ def run_cli_discover_backups(
     """Read-only multi-drive & folder discovery for valid .edu v3 snapshots and prior data vaults."""
     os.environ["PRATHAM_APP_ROOT"] = str(app_root)
     os.environ["PRATHAM_DATA_ROOT"] = str(data_root)
+    os.environ["PRATHAM_CLI_DIAGNOSTIC"] = "1"
     os.environ["HOUSEKEEPING_BACKUPS_DIR"] = str(data_root / "backups")
     os.environ["HOUSEKEEPING_LEGACY_BACKUPS_DIR"] = str(data_root / "data" / "backups")
 
@@ -2642,6 +2648,7 @@ def run_cli_restore_backup(
 
     os.environ["PRATHAM_APP_ROOT"] = str(app_root)
     os.environ["PRATHAM_DATA_ROOT"] = str(data_root)
+    os.environ["PRATHAM_CLI_DIAGNOSTIC"] = "1"
     os.environ["HOUSEKEEPING_BACKUPS_DIR"] = str(data_root / "backups")
     os.environ["HOUSEKEEPING_LEGACY_BACKUPS_DIR"] = str(data_root / "data" / "backups")
 
@@ -2919,6 +2926,7 @@ def main():
 
     if args.migrate_only:
         _verify_pyd_integrity()
+        os.environ.pop("PRATHAM_CLI_DIAGNOSTIC", None)
         active_logs_dir = _resolve_logs_dir(APP_ROOT, DATA_ROOT, create_app_logs=True)
         os.environ["PRATHAM_LOGS_DIR"] = str(active_logs_dir)
         core_log_path = active_logs_dir / "core_service.log"
@@ -3064,6 +3072,9 @@ def main():
         import app.core.database  # noqa: F401
 
         scrub_process_environ_secrets()
+
+    # Normal server boot MUST strictly validate DB/secret security without diagnostic bypass
+    os.environ.pop("PRATHAM_CLI_DIAGNOSTIC", None)
 
     app_ver, build_num = _resolve_app_version_metadata()
     try:

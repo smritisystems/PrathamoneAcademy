@@ -11,11 +11,12 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-11-23
+#  * @updated     2026-12-04
 #  *
 #  * @description SQLAlchemy database engine, session factory, and declarative base definitions.
 #  */
 
+import os
 from sqlalchemy.ext.asyncio import (
     create_async_engine,
     AsyncSession,
@@ -24,8 +25,12 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 from app.core.config import settings
 
+_EFFECTIVE_DB_URL = str(settings.DATABASE_URL or "").strip()
+if not _EFFECTIVE_DB_URL and os.getenv("PRATHAM_CLI_DIAGNOSTIC", "").strip() == "1":
+    _EFFECTIVE_DB_URL = "postgresql+asyncpg://unconfigured:unconfigured@127.0.0.1:1/unconfigured"
+
 engine = create_async_engine(
-    settings.DATABASE_URL,
+    _EFFECTIVE_DB_URL,
     echo=settings.DEBUG,
     pool_pre_ping=True,
 )

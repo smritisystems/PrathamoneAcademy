@@ -335,3 +335,47 @@ def test_bypass_flags_rejected_in_production_and_cli_entrypoints():
         )
         assert r_build.returncode != 0
         assert "RELEASE BYPASS BLOCKED" in (r_build.stderr + r_build.stdout)
+
+
+def test_cli_diagnostic_flags_handle_unconfigured_data_root_while_server_enforces_db(tmp_path):
+    """Gate 4 smoke probes (--integrity-check / --discover-backups) must emit JSON on empty DATA_ROOT without relaxing normal server security."""
+    clean_env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "SECRET_KEY", "PRATHAM_CLI_DIAGNOSTIC")}
+    clean_env["PRATHAM_DATA_ROOT"] = str(tmp_path)
+    clean_env["DEBUG"] = "false"
+
+    # Normal import without PRATHAM_CLI_DIAGNOSTIC=1 and empty DATABASE_URL must fail fast
+    r_fail = subprocess.run(
+        [sys.executable, "-c", "import app.core.config"],
+        cwd=str(tmp_path),
+        env={**clean_env, "PYTHONPATH": str(REPO_ROOT / "backend")},
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert r_fail.returncode != 0
+    assert "FATAL: DATABASE_URL is not configured" in (r_fail.stderr + r_fail.stdout)
+
+    # Diagnostic CLI flags on unconfigured DATA_ROOT must emit valid JSON payloads
+    r_disc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "backend" / "run_server.py"), "--discover-backups", "--data-root", str(tmp_path)],
+        cwd=str(tmp_path),
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert r_disc.returncode == 0, r_disc.stderr + r_disc.stdout
+    disc_json = json.loads(r_disc.stdout)
+    assert "running_version" in disc_json and "backups" in disc_json
+
+    r_int = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "backend" / "run_server.py"), "--integrity-check", "--data-root", str(tmp_path)],
+        cwd=str(tmp_path),
+        env=clean_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    int_json = json.loads(r_int.stdout)
+    assert "recommendation" in int_json
+
