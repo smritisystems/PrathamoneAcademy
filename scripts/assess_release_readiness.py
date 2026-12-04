@@ -880,9 +880,9 @@ def _check_csharp_launcher_static_guards(repo_root: Path) -> dict[str, Any]:
         if re.search(r"\?\.", text):
             errors.append(f"{cs.name} contains C# 6+ null-conditional operator (?.) unsupported by C# 5 csc.exe")
 
-        # Check WinForms UI Text assignments so literal '&' uses '&&' (not accidental keyboard mnemonic)
+        # Check WinForms UI control Text assignments (Label/Button/MenuItem) so literal '&' uses '&&'
         for idx, line in enumerate(text.splitlines(), 1):
-            m = re.search(r'\b(?:btn|lbl|menu|tray)[A-Za-z0-9_]*\.Text\s*=\s*"([^"]+)"|CreateRecoveryButton\("([^"]+)"', line)
+            m = re.search(r'\b(?:btn|lbl|menu)[A-Za-z0-9_]*\.Text\s*=\s*"([^"]+)"|CreateRecoveryButton\("([^"]+)"', line)
             if m:
                 ui_str = m.group(1) or m.group(2) or ""
                 if re.search(r"(?<!&)&(?!&)", ui_str):
@@ -903,18 +903,19 @@ def _check_csharp_launcher_static_guards(repo_root: Path) -> dict[str, Any]:
 
 
 def parse_test_runner_counts(output: str) -> dict[str, int]:
-    """Extract passed, failed, skipped counts from pytest or vitest console output."""
+    """Extract passed, failed, skipped counts from pytest or vitest console output (stripping ANSI codes)."""
+    clean_out = re.sub(r"\x1b\[[0-9;]*m", "", output)
     passed = 0
     failed = 0
     skipped = 0
 
-    m_pass = re.search(r"\b(\d+)\s+passed\b", output, re.IGNORECASE)
+    m_pass = re.search(r"\b(\d+)\s+passed\b", clean_out, re.IGNORECASE)
     if m_pass:
         passed = int(m_pass.group(1))
-    m_fail = re.search(r"\b(\d+)\s+(?:failed|errors?)\b", output, re.IGNORECASE)
+    m_fail = re.search(r"\b(\d+)\s+(?:failed|errors?)\b", clean_out, re.IGNORECASE)
     if m_fail:
         failed = int(m_fail.group(1))
-    m_skip = re.search(r"\b(\d+)\s+(?:skipped|deselected|todo)\b", output, re.IGNORECASE)
+    m_skip = re.search(r"\b(\d+)\s+(?:skipped|deselected|todo)\b", clean_out, re.IGNORECASE)
     if m_skip:
         skipped = int(m_skip.group(1))
     return {"passed": passed, "failed": failed, "skipped": skipped}

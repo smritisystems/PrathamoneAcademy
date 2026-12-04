@@ -41,8 +41,8 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyCompany("Smritisys & AITDL Networks")]
 [assembly: AssemblyProduct("PrathamOne EduOS")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 PrathamOne EduOS")]
-[assembly: AssemblyVersion("1.211.0.0")]
-[assembly: AssemblyFileVersion("1.211.0.0")]
+[assembly: AssemblyVersion("1.211.1.0")]
+[assembly: AssemblyFileVersion("1.211.1.0")]
 
 namespace PrathamOne
 {
@@ -663,7 +663,7 @@ namespace PrathamOne
 
             // Footer Label
             lblSplashFooter = new Label();
-            lblSplashFooter.Text = "Smritisys & AITDL Networks  •  Version 1.211.0";
+            lblSplashFooter.Text = "Smritisys && AITDL Networks  •  Version 1.211.0";
             lblSplashFooter.Font = new Font("Segoe UI", 8.5F, FontStyle.Regular);
             lblSplashFooter.ForeColor = Color.FromArgb(130, 150, 172);
             lblSplashFooter.BackColor = SplashCanvasColor;
@@ -1120,7 +1120,7 @@ namespace PrathamOne
                     LogInfo("[INTEGRITY] Potential lock or upgrade version drift detected; running pre-flight --integrity-check...");
                     this.Invoke(new Action(() =>
                     {
-                        lblSplashStatus.Text = "Running System Integrity & Recovery pre-flight check...";
+                        lblSplashStatus.Text = "Running System Integrity && Recovery pre-flight check...";
                     }));
                     int preExit;
                     string preJson;
@@ -1593,7 +1593,7 @@ namespace PrathamOne
             recoveryPanel.Anchor = AnchorStyles.None;
 
             Label lblTitle = new Label();
-            lblTitle.Text = "PrathamOne EduOS  \u00b7  System Integrity & Recovery";
+            lblTitle.Text = "PrathamOne EduOS  \u00b7  System Integrity && Recovery";
             lblTitle.Font = new Font("Segoe UI", 14F, FontStyle.Bold);
             lblTitle.ForeColor = Color.White;
             lblTitle.Location = new Point(28, 24);
@@ -1627,11 +1627,11 @@ namespace PrathamOne
             txtRecoveryDetails.Size = new Size(700, 195);
             recoveryPanel.Controls.Add(txtRecoveryDetails);
 
-            btnRepairMigrate = CreateRecoveryButton("Upgrade & Migrate", 28, 358, 165, Color.FromArgb(37, 99, 235));
+            btnRepairMigrate = CreateRecoveryButton("Upgrade && Migrate", 28, 358, 165, Color.FromArgb(37, 99, 235));
             btnRepairMigrate.Click += (s, e) => ExecuteLauncherRepairSequence(new string[] { "migrate" }, "Upgrade & Migrate");
             recoveryPanel.Controls.Add(btnRepairMigrate);
 
-            btnRepairIndexesMasters = CreateRecoveryButton("Rebuild Indexes & Masters", 203, 358, 200, Color.FromArgb(14, 116, 144));
+            btnRepairIndexesMasters = CreateRecoveryButton("Rebuild Indexes && Masters", 203, 358, 200, Color.FromArgb(14, 116, 144));
             btnRepairIndexesMasters.Click += (s, e) => ExecuteLauncherRepairSequence(new string[] { "cleanup_locks", "rebuild_masters", "rebuild_indexes" }, "Rebuild Indexes & Repair Masters");
             recoveryPanel.Controls.Add(btnRepairIndexesMasters);
 
