@@ -11,7 +11,7 @@
 #  *
 #  * @version     1.0.0
 #  * @created     2026-11-03
-#  * @updated     2026-12-04
+#  * @updated     2026-12-05
 #  *
 #  * @description Global application settings, environment variables, security secrets, and CORS policies.
 #  */
@@ -69,11 +69,11 @@ class Settings(BaseSettings):
     PRODUCT_DESCRIPTION: str = "PrathamOne EduOS — Education Operating System"
     EDITION: str = "Coaching Institute Edition"
     TAGLINE: str = "COACHING MANAGEMENT. SIMPLIFIED."
-    VERSION: str = "1.211.3"
-    BUILD_NUMBER: str = "2026.12.04-REV-384-v1.211.3-DAF18032"
+    VERSION: str = "1.212.0"
+    BUILD_NUMBER: str = "2026.12.05-REV-385-v1.212.0-46423C6C"
     RELEASE_CHANNEL: str = "Release Candidate"
     RELEASE_STATUS: str = "Minor Release Candidate"
-    BUILD_DATE: str = "2026-12-04"
+    BUILD_DATE: str = "2026-12-05"
     AUTHOR: str = "Jawahar R Mallah"
     ORGANIZATION: str = "Smritisys & AITDL Networks"
     LICENSE_AUTHORITY_URL: str = "https://smritisys.com"

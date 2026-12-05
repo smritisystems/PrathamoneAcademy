@@ -11,7 +11,7 @@
  *
  * @version     1.0.0
  * @created     2026-11-05
- * @updated     2026-12-04
+ * @updated     2026-12-05
  *
  * @description Master branding configuration and dynamic identity resolver for PrathamOne Academy and tenant institutions.
  */
@@ -124,10 +124,10 @@ export const BRANDING_CONFIG = {
   monogram: 'YC' as string,
   version: pkg.version || '1.0.0',
   versionDisplay: `v${pkg.version || '1.0.0'}`,
-  buildNumber: '2026.12.04-REV-384-v1.211.3-DAF18032',
+  buildNumber: '2026.12.05-REV-385-v1.212.0-46423C6C',
   releaseChannel: 'Release Candidate',
   releaseStatus: 'Minor Release Candidate',
-  releaseDate: '2026-12-04',
+  releaseDate: '2026-12-05',
   productArchitect: 'Jawahar R Mallah',
   environment: (typeof import.meta !== 'undefined' && (import.meta as any).env?.MODE) || 'production',
   copyright: 'Copyright © 2026 SmritiSys. All rights reserved.',
