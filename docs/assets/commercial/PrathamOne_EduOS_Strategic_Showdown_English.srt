@@ -1,0 +1,35 @@
+1
+00:00:00,000 --> 00:00:26,000
+External cloud CRMs carry steep recurring penalties for coaching institutes: rising per-seat licenses as you hire and total desk paralysis during internet outages.
+
+2
+00:00:26,000 --> 00:00:55,000
+Hosting lead data offsite also makes bulk student phone exports effortless for staff, trading away physical ownership for volatile monthly SaaS costs.
+
+3
+00:00:55,000 --> 00:01:40,000
+PrathamOne EduOS rejects that cloud model with a strictly campus-first offline architecture locked inside your institute's own Windows PC.
+
+4
+00:01:40,000 --> 00:02:25,000
+One Windows 10 or 11 Host PC runs the FastAPI engine and embedded PostgreSQL vault, routing strictly over your campus Wi-Fi router with sub-5 ms response times.
+
+5
+00:02:25,000 --> 00:02:55,000
+Even with the external fiber internet cord disconnected, 33 operational workspaces run in full synchronization with zero internet downtime.
+
+6
+00:02:55,000 --> 00:03:45,000
+The Professional Institute tier costs a flat INR 24,999 per year with unlimited campus LAN logins — delivering INR 1.5L to 2.4L in 3-year TCO savings.
+
+7
+00:03:45,000 --> 00:04:40,000
+View-First defaults, CodeX phone masking (CX- profiles with Director PIN unlock), and Triple-Key AES-256-GCM .edu backups protect leads from poaching and hardware loss.
+
+8
+00:04:40,000 --> 00:05:35,000
+Onboard historical batches and pending fees in ~15 minutes using the smart CSV/Excel parser, with JEE/NEET negative marking and hourly faculty payroll built in.
+
+9
+00:05:35,000 --> 00:06:34,690
+Train staff risk-free inside the PA001 sandbox in under 48 hours and download the 30-day offline evaluation at prathamone.com.
